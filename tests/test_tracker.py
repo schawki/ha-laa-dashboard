@@ -46,13 +46,19 @@ CALC = {"mode": "calculated", "stable_seconds": 5, "devices": [
 
 
 async def call(client, **msg):
+    """Sends a command and returns its answer, setting aside the events of open subscriptions."""
     client._n = getattr(client, "_n", 0) + 1
     await client.send_json({"id": client._n, **msg})
-    return await client.receive_json()
+    while True:
+        r = await client.receive_json()
+        if r["id"] == client._n and r["type"] == "result":
+            return r
+        client.__dict__.setdefault("_events", []).append(r)
 
 
 async def next_event(client):
-    msg = await client.receive_json()
+    pending = client.__dict__.get("_events") or []
+    msg = pending.pop(0) if pending else await client.receive_json()
     assert msg["type"] == "event", msg
     return msg["event"]
 
@@ -297,3 +303,31 @@ async def test_hint_never_for_a_shared_room(hass, house, hass_admin_user):
     hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
     await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "hints": {"enabled": True}}}})
     assert hass.data[DOMAIN]["manager"].private_rooms(hass_admin_user.id) == []
+
+
+async def test_switches_hidden_unless_listed(hass, hass_ws_client, house, hass_admin_user):
+    reg = er.async_get(hass)
+    for oid in ("server_plug", "kettle_plug"):
+        e = reg.async_get_or_create("switch", "test", oid, suggested_object_id=oid)
+        reg.async_update_entity(e.entity_id, area_id=house["office"])
+        hass.states.async_set(e.entity_id, "on")
+    await setup_entry(hass)
+    c = await hass_ws_client(hass)
+
+    async def shown():
+        r = await call(c, type="laa_dashboard/view")
+        room = next(r for f in r["result"]["floors"] for r in f["rooms"] if r["id"] == house["office"])
+        return {e["entity_id"] for lst in room["entities"].values() for e in lst}
+    assert await shown() == {"light.office"}                                                  # no plug by default, even for an administrator
+    r = await call(c, type="laa_dashboard/subscribe_now")
+    ev = await next_event(c)
+    assert not any(e["domain"] == "switch" for e in ev["entities"])
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], shown_switches=["switch.kettle_plug", "light.not_a_switch"])
+    assert r["result"]["shown_switches"] == ["switch.kettle_plug"] and r["result"]["hide_switches"] is True
+    await hass.async_block_till_done()
+    assert await shown() == {"light.office", "switch.kettle_plug"}
+    await call(c, type="laa_dashboard/save_config", profiles=[], hide_switches=False)
+    await hass.async_block_till_done()
+    assert await shown() == {"light.office", "switch.kettle_plug", "switch.server_plug"}
+    r = await call(c, type="laa_dashboard/catalog")
+    assert {"switch.kettle_plug", "switch.server_plug"} <= {e["entity_id"] for e in r["result"]["entities"]}   # the panel can still list them

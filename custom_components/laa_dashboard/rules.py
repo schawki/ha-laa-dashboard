@@ -54,3 +54,11 @@ def profile_for_user(profiles: list[dict], default_id: str | None, user_id: str)
         if user_id in p["user_ids"]:
             return p
     return next((p for p in profiles if p["id"] == default_id), None)
+
+
+def dashboard_entities(entities: list[dict], hide_switches: bool, shown_switches: set[str]) -> list[dict]:
+    """What the dashboard may show at all, before any profile: plugs and switches only when listed (a plug can power something important,
+    so none is offered for a tap by default). Lights made from a plug are lights, not switches, and stay."""
+    if not hide_switches:
+        return entities
+    return [e for e in entities if e["domain"] != "switch" or e["entity_id"] in shown_switches]

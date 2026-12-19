@@ -23,7 +23,8 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
-CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None}], "domains": ["camera", "light"], "entities": []}
+CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None}], "domains": ["camera", "light", "switch"],
+       "entities": [{"entity_id": "switch.kettle", "name": "Kettle", "domain": "switch"}, {"entity_id": "light.a", "name": "A", "domain": "light"}]}
 
 HASS = """window.calls=[]; window.subs=[]; const R=%s; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
  window.hass={language:'en',states:R.states,localize:()=>'',callService:async(...a)=>window.calls.push({service:a}),
@@ -94,7 +95,11 @@ def main():
         tas = pg2.locator("laa-dashboard-panel textarea")
         tas.nth(tas.count() - 1).fill("light.plug_dnd"); tas.nth(tas.count() - 1).dispatch_event("change")
         check("save sends the config", any(c.get("type") == "laa_dashboard/save_config" for c in pg2.evaluate("window.calls")))
+        pg2.locator("laa-dashboard-panel >> label:has-text('Kettle') input").check()
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("plugs are hidden by default and a chosen one is listed", last.get("hide_switches", True) is True and last.get("shown_switches") == ["switch.kettle"])
+        check("only switches are offered in the plug list", pg2.locator("laa-dashboard-panel >> label:has-text('A light.a')").count() == 0)
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])
         # Location tab
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()

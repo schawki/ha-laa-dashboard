@@ -4,7 +4,7 @@ export interface Profile {
 }
 export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
-  now_hidden: string[];
+  now_hidden: string[]; hide_switches: boolean; shown_switches: string[];
 }
 export interface Catalog {
   users: { id: string; name: string; is_admin: boolean }[]; floors: { id: string; name: string; level: number | null }[];

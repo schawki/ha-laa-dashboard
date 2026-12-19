@@ -126,6 +126,14 @@ class LaaPanel extends LitElement {
       <h2>${T("dashboard")}</h2>
       <div class="row"><label>${T("dashboardPath")} <input type="text" .value=${this.cfg.dashboard_path} @input=${(e: Event) => (this.cfg = { ...this.cfg!, dashboard_path: (e.target as HTMLInputElement).value })} /></label>
         <button class="plain" @click=${this.createDashboard}>${T("createDashboard")}</button></div>
+      <h2>${T("shownSwitches")}</h2>
+      <div class="row"><label><input type="checkbox" .checked=${this.cfg.hide_switches ?? true}
+        @change=${(e: Event) => (this.cfg = { ...this.cfg!, hide_switches: (e.target as HTMLInputElement).checked })} /> ${T("hideSwitches")}</label></div>
+      <p class="hint">${T("hideSwitchesHint")}</p>
+      ${(this.cfg.hide_switches ?? true) ? html`<div class="checks">${c.entities.filter((x) => x.domain === "switch").map((x) => html`<label><input type="checkbox"
+          .checked=${(this.cfg!.shown_switches ?? []).includes(x.entity_id)}
+          @change=${(e: Event) => (this.cfg = { ...this.cfg!, shown_switches: this.toggle(this.cfg!.shown_switches ?? [], x.entity_id, (e.target as HTMLInputElement).checked) })} />
+          ${x.name} <span class="hint">${x.entity_id}</span></label>`)}</div>` : nothing}
       <h2>${T("nowHidden")}</h2><p class="hint">${T("nowHiddenHint")}</p>
       <textarea .value=${(this.cfg.now_hidden ?? []).join("\n")} @change=${(e: Event) => (this.cfg = { ...this.cfg!, now_hidden: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.redirect_non_admins} @change=${(e: Event) => (this.cfg = { ...this.cfg!, redirect_non_admins: (e.target as HTMLInputElement).checked })} /> ${T("redirect")}</label></div>

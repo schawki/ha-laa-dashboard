@@ -11,8 +11,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
 from . import guide, location as loc, now as now_mod, rules, view
-from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_LOCATIONS, OPT_NOW_HIDDEN, OPT_PROFILES,
-                    OPT_REDIRECT, SIGNAL_NOW)
+from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_HIDE_SWITCHES, OPT_LOCATIONS,
+                    OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
 def _entry(hass: HomeAssistant):
@@ -28,7 +28,16 @@ def get_config(hass: HomeAssistant) -> dict:
     return {"profiles": profiles, "default_profile_id": default if any(p["id"] == default for p in profiles) else None,
             "redirect_non_admins": bool(o.get(OPT_REDIRECT, False)), "dashboard_path": o.get(OPT_DASHBOARD_PATH) or DEFAULT_DASHBOARD_PATH,
             "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()},
-            "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x})}
+            "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x}),
+            "hide_switches": bool(o.get(OPT_HIDE_SWITCHES, True)),
+            "shown_switches": sorted({x for x in o.get(OPT_SHOWN_SWITCHES) or [] if isinstance(x, str) and x.startswith("switch.")})}
+
+
+def shown_entities(hass: HomeAssistant, cfg: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """collect(), less what the dashboard never offers (plugs and switches not listed)."""
+    cfg = cfg or get_config(hass)
+    floors, areas, entities = collect(hass)
+    return floors, areas, rules.dashboard_entities(entities, cfg["hide_switches"], set(cfg["shown_switches"]))
 
 
 def collect(hass: HomeAssistant) -> tuple[list[dict], list[dict], list[dict]]:
@@ -68,13 +77,14 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
         location.update({"state": simulate.get("state", loc.UNKNOWN), "area_id": simulate.get("area_id"), "zone": simulate.get("zone"),
                          "assumed_room": False, "simulated": True, "since": None, "source": None})
         location["area_name"] = manager.area_name(location["area_id"]) if manager else None
-    _floors, areas, entities = collect(hass)
-    return now_mod.build(location, areas, entities, profile, hidden=set(get_config(hass)["now_hidden"]))
+    cfg = get_config(hass)
+    _floors, areas, entities = shown_entities(hass, cfg)
+    return now_mod.build(location, areas, entities, profile, hidden=set(cfg["now_hidden"]))
 
 
 def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict:
     cfg = get_config(hass)
-    floors, areas, entities = collect(hass)
+    floors, areas, entities = shown_entities(hass, cfg)
     profile = None
     if as_profile is not None and user.is_admin:
         profile = next((p for p in cfg["profiles"] if p["id"] == as_profile), None)
@@ -130,7 +140,7 @@ async def ws_get_config(hass, connection, msg):
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/save_config", vol.Required("profiles"): [dict],
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
                                   vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
-                                  vol.Optional("now_hidden"): [str]})
+                                  vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str]})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -152,6 +162,10 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_REDIRECT] = msg["redirect_non_admins"]
     if msg.get("dashboard_path"):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
+    if "hide_switches" in msg:
+        options[OPT_HIDE_SWITCHES] = msg["hide_switches"]
+    if "shown_switches" in msg:
+        options[OPT_SHOWN_SWITCHES] = sorted({x.strip() for x in msg["shown_switches"] if x.strip().startswith("switch.")})
     if "now_hidden" in msg:
         options[OPT_NOW_HIDDEN] = sorted({x.strip() for x in msg["now_hidden"] if "." in x})
     if "locations" in msg:

@@ -14,3 +14,5 @@ OPT_LOCATIONS = "locations"             # {user id: location settings}, see loca
 SIGNAL_NOW = "laa_dashboard_now"        # dispatcher signal: the "Now" content of a user (or of everyone, with None) may have changed
 DATA_MANAGER = "manager"
 OPT_NOW_HIDDEN = "now_hidden"            # entities never shown in "Now" (indicators the rules cannot tell from devices)
+OPT_HIDE_SWITCHES = "hide_switches"      # plugs and switches are left out of the dashboard unless listed in OPT_SHOWN_SWITCHES (default: True)
+OPT_SHOWN_SWITCHES = "shown_switches"
