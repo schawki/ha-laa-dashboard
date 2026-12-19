@@ -200,3 +200,26 @@ async def test_home_structure_that_answers_late(hass, house, hass_admin_user):
 async def test_no_retry_without_home_structure(hass, house, hass_admin_user):
     await setup_entry(hass)
     assert hass.data[DOMAIN]["manager"]._hs_retry is None                                   # not installed: nothing to wait for
+
+
+async def test_start_up_uses_history(hass, house, hass_admin_user):
+    """The watch's last change is a flicker back to its room, more recent than the phone's real move: history says the phone moved last."""
+    from homeassistant.core import State
+    now = dt_util.utcnow()
+    at = lambda minutes: now - timedelta(minutes=minutes)  # noqa: E731
+    office, kitchen = house["office"], house["kitchen"]
+    hist = {
+        "sensor.phone_area": [State("sensor.phone_area", "Office", {"area_id": office}, last_updated=at(60), last_changed=at(60)),
+                              State("sensor.phone_area", "Kitchen", {"area_id": kitchen}, last_updated=at(12), last_changed=at(12))],
+        "sensor.watch_area": [State("sensor.watch_area", "Office", {"area_id": office}, last_updated=at(60), last_changed=at(60)),
+                              State("sensor.watch_area", "Kitchen", {"area_id": kitchen}, last_updated=at(6), last_changed=at(6)),
+                              State("sensor.watch_area", "Office", {"area_id": office}, last_updated=at(6) + timedelta(seconds=2),
+                                    last_changed=at(6) + timedelta(seconds=2))]}
+    hass.states.async_set("sensor.phone_area", "Kitchen", {"area_id": kitchen})
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": kitchen})      # the flicker, then back: the watch changed last
+    hass.states.async_set("sensor.watch_area", "Office", {"area_id": office})
+    from custom_components.laa_dashboard.tracker import LocationManager
+    with patch.object(LocationManager, "_async_history", return_value=hist):
+        await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}})
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == kitchen and loc["source"] == "Phone"

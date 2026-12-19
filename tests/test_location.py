@@ -116,3 +116,21 @@ def test_now_filters_by_profile_and_domain():
     assert out["areas"] == {"office": "Office"}
     admin = now_mod.build({"state": "away", "area_id": None}, AREAS, ents, None)
     assert admin["room"] is None and {e["entity_id"] for e in admin["entities"]} == {"light.a", "light.k"}
+
+
+def test_replay_ignores_flickers_like_the_live_rules():
+    """Adam's case: the watch lies in his room and flickers to the next room for 1 to 5 s every few minutes; the phone really moved to the
+    living room. After a restart the phone must win, as it would have live."""
+    t = loc.UserTracker(["phone", "watch"], stable_seconds=5)
+    first = {"phone": (H(loc.HOME, area_id="bedroom"), 0), "watch": (H(loc.HOME, area_id="office"), 0)}
+    events = [(1000, "phone", H(loc.HOME, area_id="kitchen"))]                     # the real move
+    for start in (1200, 1500, 1800):                                                # watch flickers, back within 1 to 4 s
+        events += [(start, "watch", H(loc.HOME, area_id="bedroom")), (start + 3, "watch", H(loc.HOME, area_id="office"))]
+    loc.replay(t, first, events, now=2000)
+    assert t.result()[:2] == (H(loc.HOME, area_id="kitchen"), "phone")
+
+
+def test_replay_keeps_a_room_still_waiting():
+    t = loc.UserTracker(["phone"], stable_seconds=5)
+    loc.replay(t, {"phone": (H(loc.HOME, area_id="office"), 0)}, [(100, "phone", H(loc.HOME, area_id="kitchen"))], now=102)
+    assert t.result()[0] == H(loc.HOME, area_id="office") and t.devices["phone"].pending == H(loc.HOME, area_id="kitchen")

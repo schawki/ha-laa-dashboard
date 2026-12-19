@@ -5,11 +5,12 @@ Home Structure is optional: when it is installed, the usual rooms of each user h
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from collections.abc import Callable
 from typing import Any
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
@@ -17,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from . import location as loc
 
 _LOGGER = logging.getLogger(__name__)
+HISTORY_HOURS = 24          # how far back the last real move of each device is looked for at start-up
 HS_DOMAIN = "home_structure"
 HS_EVENT = "home_structure_changed"
 HS_RETRY_DELAYS = (2, 5, 15, 30, 60, 120)   # seconds: Home Structure announces itself before its services can answer
@@ -70,12 +72,7 @@ class LocationManager:
         for uid, c in self.settings.items():
             watched |= loc.watched_entities(c)
             if c["mode"] == loc.MODE_CALCULATED:
-                tr = loc.UserTracker([d["id"] for d in c["devices"]], c["stable_seconds"])
-                for d in c["devices"]:
-                    since = max([s.last_changed.timestamp() for s in self._device_states(d) if s] or [0.0])
-                    tr.start(d["id"], self._device_value(d), since)
-                    tr.set_ignored(d["id"], self._charging(c, d))
-                self._trackers[uid] = tr
+                self._trackers[uid] = await self._async_build_tracker(c)
         persons = {s.entity_id for s in self.hass.states.async_all("person")}
         watched |= persons
         if watched:
@@ -86,6 +83,53 @@ class LocationManager:
         self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
         for uid in self.all_users():
             self._results[uid] = self._compute(uid)
+        now = dt_util.utcnow().timestamp()
+        for uid, tr in self._trackers.items():         # a room still waiting to hold when history ends: confirm it on time
+            pending = [d.pending_since + tr.stable_seconds for d in tr.devices.values() if d.pending is not None]
+            if pending:
+                self._schedule(uid, max(0.0, min(pending) - now))
+
+    async def _async_build_tracker(self, c: dict) -> loc.UserTracker:
+        """The tracker of one user, rebuilt from the recorder's history when it is available, so that the device that really moved last
+        is known after a restart (the time of an entity's last change also counts flickers). Without history: the current states."""
+        tr = loc.UserTracker([d["id"] for d in c["devices"]], c["stable_seconds"])
+        now = dt_util.utcnow()
+        entity_ids = sorted({e for d in c["devices"] for e in [d["room_entity"], *d["trackers"]] if e})
+        hist = await self._async_history(entity_ids, now - timedelta(hours=HISTORY_HOURS)) if entity_ids else None
+        if hist is None:
+            for d in c["devices"]:
+                since = max([s.last_changed.timestamp() for s in self._device_states(d) if s] or [0.0])
+                tr.start(d["id"], self._device_value(d), since)
+        else:
+            first: dict[str, tuple[loc.Value, float]] = {}
+            events: list[tuple[float, str, loc.Value]] = []
+            for d in c["devices"]:
+                own = [e for e in [d["room_entity"], *d["trackers"]] if e]
+                timeline = sorted(((s.last_updated.timestamp(), e, s) for e in own for s in hist.get(e, [])), key=lambda x: x[0])
+                current: dict[str, State] = {}
+                for ts, eid, st in timeline:
+                    current[eid] = st
+                    value = self._value_from(d, current.get)
+                    if d["id"] not in first:
+                        first[d["id"]] = (value, ts)
+                    else:
+                        events.append((ts, d["id"], value))
+                first.setdefault(d["id"], (self._device_value(d), 0.0))
+            loc.replay(tr, first, events, now.timestamp())
+        for d in c["devices"]:
+            tr.set_ignored(d["id"], self._charging(c, d))
+        return tr
+
+    async def _async_history(self, entity_ids: list[str], start) -> dict[str, list[State]] | None:
+        if "recorder" not in self.hass.config.components:
+            return None
+        try:
+            from homeassistant.components.recorder import get_instance, history  # noqa: PLC0415 - the recorder is optional
+            return await get_instance(self.hass).async_add_executor_job(
+                lambda: history.get_significant_states(self.hass, start, None, entity_ids, None, True, False))
+        except Exception as err:  # noqa: BLE001 - history only improves the start; never block it
+            _LOGGER.debug("No history for the start-up: %s", err)
+            return None
 
     @callback
     def async_stop(self) -> None:
@@ -121,11 +165,14 @@ class LocationManager:
         return [self.hass.states.get(e) for e in [d["room_entity"], *d["trackers"]] if e]
 
     def _device_value(self, d: dict) -> loc.Value:
+        return self._value_from(d, self.hass.states.get)
+
+    def _value_from(self, d: dict, get: Callable[[str], State | None]) -> loc.Value:
+        """The value of a device from entity states given by `get` (the live states, or states replayed from history)."""
         room = None
-        if d["room_entity"]:
-            s = self.hass.states.get(d["room_entity"])
-            room = loc.resolve_area(s.state, dict(s.attributes), self.areas) if s else None
-        readings = [(s.state, s.last_updated.timestamp()) for s in (self.hass.states.get(t) for t in d["trackers"]) if s]
+        if d["room_entity"] and (s := get(d["room_entity"])):
+            room = loc.resolve_area(s.state, dict(s.attributes), self.areas)
+        readings = [(s.state, s.last_updated.timestamp()) for s in (get(t) for t in d["trackers"]) if s]
         return loc.device_value(room, loc.freshest_tracker(readings))
 
     def _charging(self, c: dict, d: dict) -> bool:

@@ -227,3 +227,14 @@ def watched_entities(c: dict) -> set[str]:
             out.update(d["trackers"])
             out.update(x for x in (d["room_entity"], d["charging_entity"] if c["ignore_charging"] else None) if x)
     return out
+
+
+def replay(tracker: UserTracker, first: dict[str, tuple[Value, float]], events: list[tuple[float, str, Value]], now: float) -> None:
+    """Rebuilds a tracker from history, with exactly the rules used live: each device starts with its first known value, then every later
+    reading is observed in time order. So a flicker shorter than `stable_seconds` is not a move after a restart either."""
+    for did, (value, ts) in first.items():
+        tracker.start(did, value, ts)
+    for ts, did, value in sorted(events, key=lambda e: e[0]):
+        tracker.due(ts)
+        tracker.observe(did, value, ts)
+    tracker.due(now)
