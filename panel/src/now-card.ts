@@ -104,21 +104,50 @@ class LaaNowCard extends LitElement {
     const on = (e: { entity_id: string; domain: string }) => isActive(e.domain, states[e.entity_id]?.state);
     let body: unknown = nothing;
     if (n?.location?.state === "home" && n.room) {
-      // In the room where the person is: the essential controls always (on first), the rest when it runs, the others folded.
+      // The room where the person is and the rooms attached to it: the essential controls always (on first), the rest when it runs, the
+      // others folded. Around it, only what is on: adjacent rooms, the rest of the floor (folded by room), and the rooms far away.
       const essential = new Set(n.essential_domains ?? ["light", "climate", "fan", "cover"]);
-      const here = n.entities.filter((e) => e.area_id === n.room!.id);
-      const controls = [...here.filter((e) => essential.has(e.domain) && on(e)), ...here.filter((e) => essential.has(e.domain) && !on(e))];
-      const rest = here.filter((e) => !essential.has(e.domain));
+      const group = n.group?.length ? n.group : [n.room.id];
+      const inGroup = new Set(group);
+      const here = n.entities.filter((e) => inGroup.has(e.area_id));
+      const ess = (e: { domain: string }) => essential.has(e.domain);
+      const sorted = (list: typeof here) => [...list.filter(on), ...list.filter((e) => !on(e))];
+      const lightsOn = here.filter((e) => e.domain === "light" && on(e)).map((e) => e.entity_id);
+      const rest = here.filter((e) => !ess(e));
       const running = rest.filter(on), others = rest.filter((e) => !on(e));
-      const lightsOn = controls.filter((e) => e.domain === "light" && on(e)).map((e) => e.entity_id);
+      const controls = group.map((r) => [r, sorted(here.filter((e) => e.area_id === r && ess(e)))] as const).filter(([, l]) => l.length);
+      const near = new Set([...group, ...(n.adjacent ?? []), ...(n.floor ?? [])]);
+      const activeIn = (r: string) => n.entities.filter((e) => e.area_id === r && on(e));
+      const occupied = (r: string) => {
+        const main = n.main_of?.[r] ?? r;
+        return [r, main].some((a) => n.occupied?.includes(a) || states[n.presence?.[a] ?? ""]?.state === "on");
+      };
+      const mode = n.elsewhere ?? "always";
+      const far = mode === "never" ? [] : [...new Set(n.entities.filter((e) => !near.has(e.area_id) && on(e)).map((e) => e.area_id))]
+        .filter((r) => mode === "always" || !occupied(r));
+      const roomList = (key: string, rooms: string[], folded: boolean) => rooms.map((r) => {
+        const act = activeIn(r);
+        if (!act.length) return nothing;
+        if (!folded) return html`<h4>${n.areas[r] ?? r}</h4>${this.block(`${key}:${r}`, act, true)}`;
+        const id = `${key}:${r}`, isOpen = this.open.has(id);
+        return html`<button class="line" aria-expanded=${isOpen} @click=${() => { const s = new Set(this.open); isOpen ? s.delete(id) : s.add(id); this.open = s; }}>
+          <span>${n.areas[r] ?? r} · ${act.length} ${this.tr("isOn")}</span><span class="chev">${isOpen ? "▴" : "▾"}</span></button>
+          ${isOpen ? this.block(id, act, true) : nothing}`;
+      });
+      const section = (title: Key, key: string, rooms: string[], folded: boolean) =>
+        rooms.some((r) => activeIn(r).length) ? html`<h3>${this.tr(title)}</h3>${roomList(key, rooms, folded)}` : nothing;
       body = html`${controls.length ? html`<h3>${this.tr("controlsHere")}</h3>
           ${lightsOn.length >= 2 ? html`<button class="off" @click=${() => this.hass.callService("homeassistant", "turn_off", { entity_id: lightsOn })}>${this.tr("allLightsOff")}</button>` : nothing}
-          <div class="grid">${controls.map((e) => html`<div class=${on(e) ? "on" : ""}>${this.tile(e.entity_id)}</div>`)}</div>` : nothing}
+          ${controls.map(([r, list]) => html`${group.length > 1 ? html`<h4>${n.areas[r] ?? r}</h4>` : nothing}
+            <div class="grid">${list.map((e) => html`<div class=${on(e) ? "on" : ""}>${this.tile(e.entity_id)}</div>`)}</div>`)}` : nothing}
         ${running.length ? html`<h3>${this.tr("activeHere")}</h3>${this.block("here", running, true)}` : nothing}
         ${!here.length ? html`<p class="hint">${this.tr("nothingHere")}</p>` : nothing}
         ${others.length ? html`<button class="line" aria-expanded=${this.showOthers} @click=${() => (this.showOthers = !this.showOthers)}>
           <span>${this.tr("alsoHere")} (${others.length})</span><span class="chev">${this.showOthers ? "▴" : "▾"}</span></button>
-          ${this.showOthers ? this.block("others", others, false) : nothing}` : nothing}`;
+          ${this.showOthers ? this.block("others", others, false) : nothing}` : nothing}
+        ${section("nextRooms", "adj", n.adjacent ?? [], false)}
+        ${section("onThisFloor", "floor", n.floor ?? [], true)}
+        ${section("elsewhereOn", "far", far, false)}`;
     } else if (n?.location) {
       const active = n.entities.filter(on);
       const rooms = [...new Set(active.map((e) => e.area_id))];

@@ -72,6 +72,21 @@ async def room_presence(hass: HomeAssistant) -> dict[str, str]:
     return out
 
 
+async def adjacency(hass: HomeAssistant) -> dict[str, list[str]] | None:
+    """{area id: [adjacent area id]} (everyday passages) from Home Structure, or None."""
+    if not hass.services.has_service(HS_DOMAIN, "get_adjacency"):
+        return None
+    try:
+        resp = await hass.services.async_call(HS_DOMAIN, "get_adjacency", {"level": "normal"}, blocking=True, return_response=True)
+    except Exception as err:  # noqa: BLE001 - optional
+        _LOGGER.debug("Home Structure did not give the adjacency: %s", err)
+        return None
+    raw = (resp or {}).get("adjacency")
+    if not isinstance(raw, dict):
+        return None
+    return {a: sorted({o for o in others if isinstance(o, str)}) for a, others in raw.items() if isinstance(a, str) and isinstance(others, list)}
+
+
 class LocationManager:
     def __init__(self, hass: HomeAssistant, settings: dict[str, dict]) -> None:
         self.hass = hass
@@ -85,6 +100,7 @@ class LocationManager:
         self._timers: dict[str, CALLBACK_TYPE] = {}
         self._hs_retry: CALLBACK_TYPE | None = None
         self.presence: dict[str, str] = {}             # {area id: presence sensor} from Home Structure
+        self.adjacency: dict[str, list[str]] | None = None   # {area id: [adjacent area id]} from Home Structure
         self._hint_unsub: CALLBACK_TYPE | None = None
 
     # ----- life cycle -----
@@ -325,9 +341,9 @@ class LocationManager:
                 "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": activity is not None, "hint": hinted}
 
     # ----- events -----
-    def _publish(self, uid: str) -> None:
+    def _publish(self, uid: str, force: bool = False) -> None:
         new = self._compute(uid)
-        if new != self._results.get(uid):
+        if force or new != self._results.get(uid):
             self._results[uid] = new
             for cb in list(self._listeners):
                 cb(uid)
@@ -380,9 +396,10 @@ class LocationManager:
             self._hs_retry = None
         self.usual = await usual_rooms(self.hass)
         self.presence = await room_presence(self.hass) if self.usual is not None else {}
+        self.adjacency = await adjacency(self.hass) if self.usual is not None else None
         self._watch_hints()
         for uid in self.all_users():
-            self._publish(uid)
+            self._publish(uid, force=True)      # the rooms around each person may have changed too
         if self.usual is None and self.hass.config_entries.async_entries(HS_DOMAIN) and attempt < len(HS_RETRY_DELAYS):
             @callback
             def retry(_now: Any) -> None:

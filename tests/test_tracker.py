@@ -334,3 +334,40 @@ async def test_switches_hidden_unless_listed(hass, hass_ws_client, house, hass_a
     assert await shown() == {"light.office", "switch.kettle_plug", "switch.server_plug"}
     r = await call(c, type="laa_dashboard/catalog")
     assert {"switch.kettle_plug", "switch.server_plug"} <= {e["entity_id"] for e in r["result"]["entities"]}   # the panel can still list them
+
+
+async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, hass_admin_user, hass_read_only_user):
+    areas, floors = ar.async_get(hass), __import__("homeassistant.helpers.floor_registry", fromlist=["x"]).async_get(hass)
+    ground = floors.async_create("Ground")
+    bath, hall = areas.async_create("Bath"), areas.async_create("Hall")
+    for a in (house["office"], house["kitchen"], bath.id, hall.id):
+        areas.async_update(a, floor_id=ground.floor_id)
+    adj = {house["office"]: [bath.id, hall.id], bath.id: [house["office"]], hall.id: [house["office"], house["kitchen"]], house["kitchen"]: [hall.id]}
+
+    async def adjacency(call):
+        return {"adjacency": adj}
+
+    async def occupants(call):
+        return {"rooms": {}, "users": []}
+
+    async def room_sensors(call):
+        return {"rooms": [{"area_id": a, "types": [{"key": "binary_sensor.occupancy", "primary": f"binary_sensor.{a}_presence"}]}
+                          for a in (house["office"], house["kitchen"])]}
+    for name, func in (("get_adjacency", adjacency), ("get_occupants", occupants), ("get_room_sensors", room_sensors)):
+        hass.services.async_register("home_structure", name, func, supports_response=SupportsResponse.ONLY)
+    await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}, "attached_mode": "auto",
+                             "profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id], "elsewhere": "empty"}]})
+    c = await hass_ws_client(hass)
+    await call(c, type="laa_dashboard/subscribe_now")
+    ev = await next_event(c)
+    # the bath has no sensor and one neighbour with a sensor: attached; the hall leads to two rooms with a sensor: only adjacent
+    assert ev["group"] == [house["office"], bath.id] and ev["adjacent"] == [hall.id] and ev["floor"] == [house["kitchen"]]
+    assert ev["elsewhere"] == "always" and "occupied" not in ev                               # an administrator: always, nothing about others
+    r = await call(c, type="laa_dashboard/subscribe_now", as_profile="kid", simulate={"state": "home", "area_id": house["kitchen"]})
+    ev = await next_event(c)
+    assert ev["elsewhere"] == "empty" and set(ev["occupied"]) == {house["office"], bath.id} and ev["main_of"] == {bath.id: house["office"]}
+    assert ev["presence"] == {house["office"]: "binary_sensor.office_presence", house["kitchen"]: "binary_sensor.kitchen_presence"}
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], attached_mode="manual", attached_rooms={house["kitchen"]: [hall.id]},
+                   whole_house=True)
+    assert r["result"]["attached_rooms"] == {house["kitchen"]: [hall.id]} and r["result"]["whole_house"] is True
+    assert (await call(c, type="laa_dashboard/view"))["result"]["whole_house"] is True

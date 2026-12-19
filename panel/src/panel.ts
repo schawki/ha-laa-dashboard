@@ -37,6 +37,17 @@ class LaaPanel extends LitElement {
   }
 
   private get profile(): Profile | undefined { return this.cfg?.profiles.find((p) => p.id === this.sel); }
+  /** `room` goes with `main` ("" = with none); a room goes with one room at most, and a room others go with goes with none. */
+  private attach(room: string, main: string) {
+    const out: Record<string, string[]> = {};
+    for (const [m, list] of Object.entries(this.cfg!.attached_rooms ?? {})) {
+      const kept = list.filter((r) => r !== room && r !== main);
+      if (m !== room && kept.length) out[m] = kept;
+    }
+    if (main) out[main] = [...(out[main] ?? []), room].sort();
+    this.cfg = { ...this.cfg!, attached_rooms: out };
+  }
+
   private edit(patch: Partial<Profile>) {
     this.cfg = { ...this.cfg!, profiles: this.cfg!.profiles.map((p) => (p.id === this.sel ? { ...p, ...patch } : p)) };
   }
@@ -116,6 +127,9 @@ class LaaPanel extends LitElement {
         ${p.domains_mode === "selected" ? this.checks(c.domains.map((d) => ({ id: d, name: d })), p.domains, (id, on) => this.edit({ domains: this.toggle(p.domains, id, on) })) : nothing}
         <h2>${T("denyDomains")}</h2>${this.checks(c.domains.map((d) => ({ id: d, name: d })), p.deny_domains, (id, on) => this.edit({ deny_domains: this.toggle(p.deny_domains, id, on) }))}
         <p class="hint">${T("cameraNote")}</p>
+        <h2>${T("elsewhereTitle")}</h2>
+        <select @change=${(e: Event) => this.edit({ elsewhere: (e.target as HTMLSelectElement).value as Profile["elsewhere"] })}>
+          ${(["always", "empty", "never"] as const).map((m) => html`<option value=${m} ?selected=${(p.elsewhere ?? "always") === m}>${T(m === "always" ? "elsewhereAlways" : m === "empty" ? "elsewhereEmpty" : "elsewhereNever")}</option>`)}</select>
         <h2>${T("denyEntities")}</h2><textarea .value=${p.deny_entities.join("\n")} @change=${(e: Event) => this.edit({ deny_entities: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
         <h2>${T("allowEntities")}</h2><textarea .value=${p.allow_entities.join("\n")} @change=${(e: Event) => this.edit({ allow_entities: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       </div>` : nothing}
@@ -131,6 +145,18 @@ class LaaPanel extends LitElement {
         <input type="checkbox" .checked=${(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"]).includes(d)}
           @change=${(e: Event) => (this.cfg = { ...this.cfg!, essential_domains: this.toggle(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"], d, (e.target as HTMLInputElement).checked) })} />
         ${this.hass?.localize?.(`component.${d}.title`) || d}</label>`)}</div>
+      <h2>${T("attachedTitle")}</h2><p class="hint">${T("attachedHint")}</p>
+      ${(["manual", "auto"] as const).map((m) => html`<div class="row"><label><input type="radio" name="attached" .checked=${(this.cfg!.attached_mode ?? "manual") === m}
+        @change=${() => (this.cfg = { ...this.cfg!, attached_mode: m })} /> ${T(m === "manual" ? "attachedManual" : "attachedAuto")}</label></div>`)}
+      ${(this.cfg.attached_mode ?? "manual") === "auto" ? html`<p class="hint">${T("attachedNeedsHs")}</p>` : html`<div class="checks">${rooms.filter((r) => r.id !== "__none__").map((r) => {
+        const attached = this.cfg!.attached_rooms ?? {};
+        const main = Object.keys(attached).find((m) => attached[m].includes(r.id)) ?? "";
+        return html`<label>${r.name} ${T("attachedTo")} <select @change=${(e: Event) => this.attach(r.id, (e.target as HTMLSelectElement).value)}>
+          <option value="" ?selected=${!main}>${T("attachedNone")}</option>
+          ${rooms.filter((o) => o.id !== r.id && o.id !== "__none__").map((o) => html`<option value=${o.id} ?selected=${o.id === main}>${o.name}</option>`)}</select></label>`;
+      })}</div>`}
+      <div class="row"><label><input type="checkbox" .checked=${this.cfg.whole_house ?? false}
+        @change=${(e: Event) => (this.cfg = { ...this.cfg!, whole_house: (e.target as HTMLInputElement).checked })} /> ${T("wholeHouse")}</label></div>
       <h2>${T("shownSwitches")}</h2>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.hide_switches ?? true}
         @change=${(e: Event) => (this.cfg = { ...this.cfg!, hide_switches: (e.target as HTMLInputElement).checked })} /> ${T("hideSwitches")}</label></div>

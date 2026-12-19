@@ -10,9 +10,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
-from . import guide, location as loc, now as now_mod, rules, view
-from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE,
-                    OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_LOCATIONS,
+from . import guide, location as loc, nearby, now as now_mod, rules, view
+from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
+                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
@@ -32,7 +32,21 @@ def get_config(hass: HomeAssistant) -> dict:
             "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x}),
             "hide_switches": bool(o.get(OPT_HIDE_SWITCHES, True)),
             "shown_switches": sorted({x for x in o.get(OPT_SHOWN_SWITCHES) or [] if isinstance(x, str) and x.startswith("switch.")}),
-            "essential_domains": sorted({d for d in o.get(OPT_ESSENTIAL_DOMAINS, DEFAULT_ESSENTIAL_DOMAINS) if d in now_mod.NOW_DOMAINS})}
+            "essential_domains": sorted({d for d in o.get(OPT_ESSENTIAL_DOMAINS, DEFAULT_ESSENTIAL_DOMAINS) if d in now_mod.NOW_DOMAINS}),
+            "attached_mode": o.get(OPT_ATTACHED_MODE) if o.get(OPT_ATTACHED_MODE) in ATTACHED_MODES else "manual",
+            "attached_rooms": {m: sorted({r for r in rooms if isinstance(r, str)}) for m, rooms in (o.get(OPT_ATTACHED) or {}).items()
+                               if isinstance(m, str) and isinstance(rooms, list)},
+            "whole_house": bool(o.get(OPT_WHOLE_HOUSE, False))}
+
+
+def attached_rooms(hass: HomeAssistant, cfg: dict, known: set[str]) -> dict[str, list[str]]:
+    """The attached rooms in force: the manual list, or what Home Structure gives in "auto" mode (nothing without it)."""
+    if cfg["attached_mode"] == "auto":
+        m = _manager(hass)
+        if m is None or m.adjacency is None:
+            return {}
+        return nearby.clean_attached(nearby.auto_attached(m.adjacency, set(m.presence)), known)
+    return nearby.clean_attached(cfg["attached_rooms"], known)
 
 
 def shown_entities(hass: HomeAssistant, cfg: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
@@ -83,6 +97,25 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
     _floors, areas, entities = shown_entities(hass, cfg)
     out = now_mod.build(location, areas, entities, profile, hidden=set(cfg["now_hidden"]))
     out["essential_domains"] = cfg["essential_domains"]
+    out["elsewhere"] = profile["elsewhere"] if profile else "always"
+    out.update({"group": [], "adjacent": [], "floor": []})
+    if out["room"]:
+        known = {a["id"] for a in areas}
+        out.update(nearby.around(out["room"]["id"], areas, manager.adjacency if manager else None, attached_rooms(hass, cfg, known)))
+        names = {a["id"]: a["name"] for a in areas}
+        out["areas"].update({a: names[a] for a in out["group"] if a in names})
+        if out["elsewhere"] == "empty":
+            # who is where, reduced to "someone is in this room or in its group": no names, and only for this rule
+            attached = attached_rooms(hass, cfg, known)
+            mains = nearby.main_of(attached)
+            occupied: set[str] = set()
+            for uid in (manager.all_users() if manager else set()):
+                r = manager.get(uid)
+                if r.get("state") == loc.HOME and r.get("area_id"):
+                    occupied.update(nearby.group(r["area_id"], attached))
+            out["occupied"] = sorted(occupied)
+            out["presence"] = {a: e for a, e in (manager.presence if manager else {}).items() if a in known}
+            out["main_of"] = mains
     return out
 
 
@@ -97,6 +130,7 @@ def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict
         if profile is None:        # a non-administrator with no profile and no default one sees nothing
             return {"profile": None, "floors": [], "other": {}}
     out = view.build(floors, areas, entities, profile)
+    out["whole_house"] = cfg["whole_house"]
     out["profile"] = {"id": profile["id"], "name": profile["name"]} if profile else None
     return out
 
@@ -145,7 +179,8 @@ async def ws_get_config(hass, connection, msg):
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
                                   vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
                                   vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str],
-                                  vol.Optional("essential_domains"): [str]})
+                                  vol.Optional("essential_domains"): [str], vol.Optional("attached_mode"): vol.In(ATTACHED_MODES),
+                                  vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -169,6 +204,12 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
     if "essential_domains" in msg:
         options[OPT_ESSENTIAL_DOMAINS] = sorted({d for d in msg["essential_domains"] if d in now_mod.NOW_DOMAINS})
+    if "attached_mode" in msg:
+        options[OPT_ATTACHED_MODE] = msg["attached_mode"]
+    if "attached_rooms" in msg:
+        options[OPT_ATTACHED] = {m: sorted(set(r)) for m, r in msg["attached_rooms"].items() if r}
+    if "whole_house" in msg:
+        options[OPT_WHOLE_HOUSE] = msg["whole_house"]
     if "hide_switches" in msg:
         options[OPT_HIDE_SWITCHES] = msg["hide_switches"]
     if "shown_switches" in msg:
@@ -223,9 +264,9 @@ async def ws_subscribe_now(hass, connection, msg):
 
     @callback
     def send(uid=None) -> None:
-        if uid is not None and uid != target:
-            return
         allowed, profile = access()
+        if uid is not None and uid != target and not (allowed and profile and profile["elsewhere"] == "empty"):
+            return
         payload = build_now(hass, target, profile, simulate) if allowed else {"location": None, "room": None, "areas": {}, "entities": [],
                                                                                "essential_domains": []}
         connection.send_message(websocket_api.event_message(msg["id"], payload))

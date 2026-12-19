@@ -13,13 +13,16 @@ export function viewToConfig(v: View, lang?: string, title?: string, asProfile?:
   };
   const nowView = { title: t(lang, "now"), path: "now", icon: "mdi:map-marker-radius", type: "sections", max_columns: 2,
     sections: [{ type: "grid", column_span: 2, cards: [{ type: "custom:laa-now-card", ...(asProfile ? { as_profile: asProfile } : {}) }] }] };
-  const views: any[] = v.floors.map((f) => ({
+  // Since 0.3, "Now" holds the room, its neighbours and its floor: the tabs of the whole home only when the administrator keeps them.
+  const keep = v.whole_house !== false;
+  const views: any[] = (keep ? v.floors : []).map((f) => ({
     title: f.name || t(lang, "noFloor"), path: f.id.replace(/[^a-z0-9_]/gi, "") || "floor", type: "sections", max_columns: 4,
     sections: f.rooms.map((r) => section(r.name, r.entities)),
   }));
-  if (Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
-  if (!views.length) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
-  if (v.profile !== null || v.floors.length || Object.keys(v.other).length) views.unshift(nowView);   // nothing at all to show: no "Now" either
+  if (keep && Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
+  const anything = v.profile !== null || v.floors.length || Object.keys(v.other).length;
+  if (!anything) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
+  if (anything) views.unshift(nowView);   // nothing at all to show: no "Now" either
   return { title: title || "Maison", views };
 }
 

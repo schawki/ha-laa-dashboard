@@ -14,6 +14,11 @@ NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": 
                         + [{"entity_id": "light.off", "domain": "light", "area_id": "salon"}, {"entity_id": "media_player.tv", "domain": "media_player", "area_id": "salon"},
                            {"entity_id": "switch.plug", "domain": "switch", "area_id": "salon"}, {"entity_id": "light.desk", "domain": "light", "area_id": "bureau"}],
             "essential_domains": ["climate", "cover", "fan", "light"]}
+NEAR_ROOMS = {"salon": "Salon", "dressing": "Dressing", "bureau": "Bureau", "cuisine": "Cuisine", "chambre": "Chambre", "garage": "Garage"}
+NOW_NEAR = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": NEAR_ROOMS, "essential_domains": ["light"],
+            "entities": [{"entity_id": f"light.n_{r}", "domain": "light", "area_id": r} for r in NEAR_ROOMS],
+            "group": ["salon", "dressing"], "adjacent": ["bureau"], "floor": ["cuisine"], "elsewhere": "empty",
+            "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": "salon"}}
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
@@ -25,11 +30,14 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
           "light.off": {"state": "off", "attributes": {"friendly_name": "Off lamp"}}, "media_player.tv": {"state": "playing", "attributes": {"friendly_name": "TV"}},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
+          **{f"light.n_{r}": {"state": "off" if r == "dressing" else "on", "attributes": {"friendly_name": r}} for r in NEAR_ROOMS},
+          "binary_sensor.chambre": {"state": "on", "attributes": {}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
-CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None}], "domains": ["camera", "light", "switch"],
+CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None},
+       {"id": "dressing", "name": "Dressing", "floor_id": None}], "domains": ["camera", "light", "switch"],
        "entities": [{"entity_id": "switch.kettle", "name": "Kettle", "domain": "switch"}, {"entity_id": "light.a", "name": "A", "domain": "light"}]}
 
-HASS = """window.calls=[]; window.subs=[]; const R=%s; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
+HASS = """window.calls=[]; window.subs=[]; const R=%s; window.R=R; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
  window.hass={language:'en',states:R.states,localize:()=>'',callService:async(...a)=>window.calls.push({service:a}),
  connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); return ()=>{};}},
  callWS:async(m)=>{window.calls.push(m); if(m.type==='laa_dashboard/location_catalog')return R.lcat;
@@ -62,6 +70,8 @@ def main():
         cfg = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, window.hass)")
         check("'Now' first, then one view per floor plus 'Other'", [v["title"] for v in cfg["views"]] == ["Now", "Ground", "Other"])
         check("the Now view holds the live card", cfg["views"][0]["sections"][0]["cards"][0]["type"] == "custom:laa-now-card")
+        cfg2 = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false}})}})")
+        check("without the whole-home tabs, only 'Now'", [v["title"] for v in cfg2["views"]] == ["Now"])
         check("tiles for each entity", cfg["views"][1]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
         # the "Now" card
         pg.evaluate("()=>{const c=document.createElement('laa-now-card'); c.setConfig({}); c.hass=window.hass; c.id='now'; document.body.appendChild(c);}")
@@ -71,10 +81,22 @@ def main():
         check("the room's lights are always there, on ones first, the off one too", tiles[:4] == ["light.l0", "light.l1", "light.l2", "light.off"])
         check("a playing TV shows as running", "media_player.tv" in tiles and pg.locator("#now >> text=Running here").count() >= 1)
         shadow = "document.querySelector('#now').shadowRoot.textContent"
-        check("the light in another room is not shown", "light.desk" not in pg.evaluate(shadow) and "Salon" in pg.evaluate(shadow))
+        check("a light on in another room is under 'Still on elsewhere', not with the room's controls",
+              tiles[-1] == "light.desk" and pg.locator("#now >> text=Still on elsewhere").count() == 1 and "Salon" in pg.evaluate(shadow))
         check("a plug that is off is folded", pg.locator("#now >> text=Also in this room (1)").count() == 1 and "switch.plug" not in tiles)
         pg.locator("#now >> text=Turn the lights off").click()
         check("turning the lights off calls the service for the 3 lit ones", any(c.get("service", [None, None, {}])[2].get("entity_id") == ["light.l0", "light.l1", "light.l2"] for c in pg.evaluate("window.calls") if "service" in c))
+        pg.evaluate("(n)=>window.subs[window.subs.length-1](n)", NOW_NEAR)
+        pg.wait_for_selector("#now >> text=Next door")
+        tiles = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.tile')].map(t=>t.textContent)")
+        check("the attached room comes with all its controls, even off", "light.n_dressing" in tiles and "light.n_salon" in tiles)
+        check("an adjacent room shows what is on", "light.n_bureau" in tiles)
+        check("the rest of the floor is folded by room", pg.locator("#now >> text=Cuisine · 1 on").count() == 1 and "light.n_cuisine" not in tiles)
+        check("far away: shown where nobody is, not where the presence sensor is on",
+              "light.n_garage" in tiles and "light.n_chambre" not in tiles and pg.locator("#now >> text=Still on elsewhere").count() == 1)
+        pg.evaluate("(n)=>window.subs[window.subs.length-1](n)", {**NOW_NEAR, "elsewhere": "always"})
+        pg.wait_for_timeout(100)
+        check("parents: far rooms always", "light.n_chambre" in pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.tile')].map(t=>t.textContent)"))
         pg.evaluate("(n)=>window.subs[window.subs.length-1](n)", NOW_AWAY)
         pg.wait_for_selector("#now >> text=Still on at home")
         txt = pg.evaluate(shadow)
@@ -103,6 +125,12 @@ def main():
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("plugs are hidden by default and a chosen one is listed", last.get("hide_switches", True) is True and last.get("shown_switches") == ["switch.kettle"])
         check("only switches are offered in the plug list", pg2.locator("laa-dashboard-panel >> label:has-text('A light.a')").count() == 0)
+        pg2.locator("laa-dashboard-panel >> label:has-text('Dressing goes with') select").select_option("salon")
+        pg2.locator("laa-dashboard-panel >> select:has(option[value=empty])").select_option("empty")
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("rooms that go together and the far-rooms rule are saved",
+              last.get("attached_rooms") == {"salon": ["dressing"]} and last.get("attached_mode", "manual") == "manual" and last["profiles"][0].get("elsewhere") == "empty")
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])
         # Location tab
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()

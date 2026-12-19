@@ -24,13 +24,20 @@
 - **Prises et interrupteurs masqués par défaut** (0.2.7) : une prise peut alimenter quelque chose d'important, donc aucune n'apparaît dans le tableau de bord sauf celles listées dans le panneau (une case désactive ce comportement). Les lumières branchées sur une prise restent. Filtre d'affichage seulement, comme le reste.
 - **Configuration guidée** : une proposition construite à partir des suivis déjà rattachés à la `person` de l'utilisateur dans Home Assistant, avec la source de pièce et l'entité de charge trouvées sur les mêmes appareils. Les ordinateurs équipés de l'application compagnon sont écartés. Rien n'est deviné à partir des noms, et **rien n'est créé** dans Home Assistant (ni entité, ni assistant).
 - **Home Structure est facultatif.** S'il est installé, une personne à la maison dans une pièce inconnue, qui n'a qu'une pièce habituelle, est supposée y être (c'est indiqué ; désactivable par personne).
-- **Vue « Maintenant »**, en premier dans le tableau de bord et en direct : où vous êtes ; dans une pièce, ce qui y est allumé (trois éléments ou plus d'un même type regroupés sur une ligne, avec *tout éteindre* pour les lumières, interrupteurs et ventilateurs) et, replié, le reste de la pièce ; absent, ce qui est encore allumé à la maison, par pièce. Seulement ce que le profil de la personne autorise.
+- **Vue « Maintenant »**, en premier dans le tableau de bord et en direct : où vous êtes ; dans une pièce, ses **commandes essentielles toujours**, allumées ou éteintes, les allumées d'abord (lumières, climatisation, ventilateurs, volets par défaut, réglable dans le panneau, depuis 0.2.8 ; *éteindre les lumières* dès que deux sont allumées), puis les autres appareils en marche (trois éléments ou plus d'un même type regroupés sur une ligne, avec *tout éteindre*) et, replié, le reste de la pièce ; absent, ce qui est encore allumé à la maison, par pièce. Seulement ce que le profil de la personne autorise.
 - **Aperçu** du « Maintenant » de chacun, avec une localisation simulée (une pièce, ou absent), dans l'onglet Localisation.
 
+
+## 0.3 — les pièces autour de vous
+
+- **« Maintenant » autour de la personne**, à la maison : la pièce et **les pièces qui vont avec**, avec toutes leurs commandes essentielles ; puis seulement ce qui est allumé dans les **pièces voisines** (Home Structure), dans **le reste de l'étage** (replié par pièce) et **encore allumé ailleurs**.
+- **Pièces qui vont ensemble**, deux façons : choisies dans le panneau (chambre → dressing, salle de bain), ou depuis Home Structure : une pièce sans capteur de présence va avec sa seule voisine qui en a un (un couloir qui mène à plusieurs pièces équipées ne va avec aucune). Dans une pièce rattachée, tout le groupe est affiché.
+- **« Encore allumé ailleurs »** est un réglage du profil : *toujours*, *seulement là où personne ne se trouve* (une pièce est occupée quand LAA y place quelqu'un ou que son capteur de présence est actif, la pièce principale comptant pour ses pièces rattachées) ou *jamais*. Administrateurs : toujours. Qui est où n'est jamais envoyé, seulement quelles pièces sont occupées, et seulement pour ce réglage.
+- **Les onglets de toute la maison** (un par étage) ne sont plus affichés, sauf si une case du panneau les garde.
 ## Installation
 
 1. HACS → dépôt personnalisé → ce dépôt (catégorie *Intégration*), installer, redémarrer.
 2. Paramètres → Appareils et services → ajouter **LAA Dashboard**.
 3. Ouvrir **LAA Dashboard** dans le menu latéral (administrateurs) : créer les profils, affecter les utilisateurs, puis **Créer le tableau de bord** (un tableau de bord ordinaire utilisant la stratégie, visible des non-administrateurs) et enregistrer.
 
-Feuille de route : 0.3 pièces voisines (ce qui peut vous gêner), situations comme la nuit, vues par défaut générées à partir des pièces habituelles et des pièces adjacentes · 0.4 panneaux permanents et blocs par personne, contenu « absent » choisi selon l'intérêt · 0.5 chacun modifie son propre tableau de bord.
+Feuille de route : 0.3 où est chacun, sécurité, onglets permanents (horaires de prière…), situations comme la nuit · 0.4 panneaux permanents et blocs par personne, contenu « absent » choisi selon l'intérêt · 0.5 chacun modifie son propre tableau de bord.

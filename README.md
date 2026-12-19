@@ -27,6 +27,13 @@
 - **"Now" view**, first in the dashboard and live: where you are; in a room, its **essential controls always**, on or off, lit ones first (lights, climate, fans, covers by default, a setting in the panel, since 0.2.8; *turn the lights off* when two or more are on), then the other devices that are running (three or more of one type folded into one line, with *turn all off*) and, folded, the rest of the room; away, what is still on at home, by room. Only what the person's profile allows.
 - **Preview** of anyone's "Now", with a simulated location (a room, or away), in the Location tab.
 
+## 0.3 — the rooms around you
+
+- **"Now" around the person**, at home: the room and the **rooms that go with it** with all their essential controls; then only what is on in the **adjacent rooms** (Home Structure), in the **rest of the floor** (folded by room) and **still on elsewhere**.
+- **Rooms that go together**, two ways: chosen in the panel (bedroom → dressing, bathroom), or from Home Structure: a room without a presence sensor goes with its only neighbour that has one (a corridor leading to several rooms with a sensor goes with none). In an attached room, the whole group is shown.
+- **"Still on elsewhere"** is a profile setting: *always*, *only where nobody is* (a room counts as occupied when LAA places someone there or its presence sensor is on, the main room counting for its attached rooms) or *never*. Administrators: always. Who is where is never sent, only which rooms are occupied, and only for that rule.
+- **The tabs of the whole home** (one per floor) are no longer shown, unless a box in the panel keeps them.
+
 ## Install
 
 1. HACS → custom repository → this repository (category *Integration*), install, restart.
@@ -37,4 +44,4 @@
 
 `pip install pytest-homeassistant-custom-component && pytest`; `cd panel && npm ci && npm run build` (the bundles in `frontend/` are committed); `python panel/test/run.py` for the browser checks.
 
-Roadmap: 0.3 neighbouring rooms (what may disturb you), situations such as the night, default views generated from usual rooms and adjacent rooms · 0.4 permanent panels and per-person blocks, "away" content chosen by interest · 0.5 each person edits their own dashboard.
+Roadmap: 0.3 where everyone is, security, permanent tabs (prayer times…), situations such as the night · 0.4 permanent panels and per-person blocks, "away" content chosen by interest · 0.5 each person edits their own dashboard.
