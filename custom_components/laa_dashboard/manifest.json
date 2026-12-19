@@ -1,9 +1,19 @@
 {
   "domain": "laa_dashboard",
   "name": "LAA Dashboard",
-  "codeowners": ["@schawki"],
+  "codeowners": [
+    "@schawki"
+  ],
+  "after_dependencies": [
+    "recorder"
+  ],
   "config_flow": true,
-  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/schawki/ha-laa-dashboard",
   "integration_type": "service",
   "iot_class": "calculated",
