@@ -1,11 +1,11 @@
 {
   "domain": "laa_dashboard",
   "name": "LAA Dashboard",
-  "codeowners": [
-    "@schawki"
-  ],
   "after_dependencies": [
     "recorder"
+  ],
+  "codeowners": [
+    "@schawki"
   ],
   "config_flow": true,
   "dependencies": [
