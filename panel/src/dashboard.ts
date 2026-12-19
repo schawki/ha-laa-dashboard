@@ -29,9 +29,16 @@ class LaaStrategy extends HTMLElement {
     return viewToConfig(v, hass.language, config.title, config.as_profile);
   }
 }
-if (!customElements.get("ll-strategy-dashboard-laa")) customElements.define("ll-strategy-dashboard-laa", LaaStrategy);
+// Home Assistant looks a custom strategy up as `ll-strategy-<type without "custom:">` or `ll-strategy-<config type>-<type without "custom:">`,
+// so `custom:laa-dashboard` needs `ll-strategy-laa-dashboard` or `ll-strategy-dashboard-laa-dashboard`: both are registered. The wrong name
+// of 0.1-0.2.4 is kept too, so nothing that used it breaks.
+export const STRATEGY_TYPE = "laa-dashboard";
+export const strategyElementName = (type: string) => `ll-strategy-dashboard-${type.replace(/^custom:/, "")}`;
+for (const name of [`ll-strategy-${STRATEGY_TYPE}`, strategyElementName(STRATEGY_TYPE), "ll-strategy-dashboard-laa"]) {
+  if (!customElements.get(name)) customElements.define(name, class extends LaaStrategy {});
+}
 (window as any).customStrategies = (window as any).customStrategies || [];
-(window as any).customStrategies.push({ type: "laa-dashboard", strategyType: "dashboard", name: "LAA Dashboard", description: "Rooms and entities filtered by user profile" });
+(window as any).customStrategies.push({ type: STRATEGY_TYPE, strategyType: "dashboard", name: "LAA Dashboard", description: "Rooms and entities filtered by user profile" });
 
 // ---- redirect: once per browser session, only when Home Assistant is opened on its default page ----
 const GUARD = "laa_dashboard_redirected";

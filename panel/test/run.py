@@ -6,7 +6,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2] / "custom_components/laa_dash
 VIEW = {"profile": {"id": "p", "name": "Kid"}, "other": {"light": [{"entity_id": "light.x", "name": "X"}]},
         "floors": [{"id": "ground", "name": "Ground", "rooms": [{"id": "salon", "name": "Salon", "entities": {"light": [{"entity_id": "light.a", "name": "A"}]}}]}]}
 CFG = {"profiles": [{"id": "p", "name": "Kid", "user_ids": [], "rooms_mode": "all", "rooms": [], "domains_mode": "all", "domains": [], "deny_domains": ["camera"], "deny_entities": [], "allow_entities": []}],
-       "default_profile_id": None, "redirect_non_admins": False, "dashboard_path": "maison", "locations": {}}
+       "default_profile_id": None, "redirect_non_admins": False, "dashboard_path": "maison", "locations": {}}  # an old address, without hyphen
 LOC = {"state": "home", "area_id": "salon", "area_name": "Salon", "zone": None, "since": "2026-12-19T10:00:00+00:00", "source": "Watch", "assumed_room": False,
        "mode": "calculated", "usual_area_ids": [], "home_structure": True}
 NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": {"salon": "Salon", "bureau": "Bureau"},
@@ -51,7 +51,11 @@ def main():
         pg.add_script_tag(content=(ROOT / "laa-dashboard.js").read_text(), type="module")
         pg.wait_for_function("location.pathname==='/maison'", timeout=5000)
         check("non-admin redirected from / to the dashboard once", pg.evaluate("location.pathname") == "/maison")
-        cfg = pg.evaluate("customElements.get('ll-strategy-dashboard-laa').generate({}, window.hass)")
+        # the element name Home Assistant itself looks for: ll-strategy-<config type>-<type without "custom:">
+        ha_name = "ll-strategy-dashboard-" + "custom:laa-dashboard"[len("custom:"):]
+        check("the strategy is registered under the names Home Assistant looks for",
+              pg.evaluate(f"!!customElements.get('{ha_name}') && !!customElements.get('ll-strategy-laa-dashboard')"))
+        cfg = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, window.hass)")
         check("'Now' first, then one view per floor plus 'Other'", [v["title"] for v in cfg["views"]] == ["Now", "Ground", "Other"])
         check("the Now view holds the live card", cfg["views"][0]["sections"][0]["cards"][0]["type"] == "custom:laa-now-card")
         check("tiles for each entity", cfg["views"][1]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
@@ -84,6 +88,9 @@ def main():
         check("preview shows rooms", pg2.locator("laa-dashboard-panel >> text=Salon").count() >= 1)
         pg2.locator("laa-dashboard-panel >> text=Save").click()
         pg2.wait_for_selector("laa-dashboard-panel >> text=Saved")
+        pg2.locator("laa-dashboard-panel >> text=Create the dashboard").click()
+        pg2.wait_for_selector("laa-dashboard-panel >> text=needs a hyphen")
+        check("an address without hyphen is refused with a clear message", not any(c.get("type") == "lovelace/dashboards/create" for c in pg2.evaluate("window.calls")))
         check("save sends the config", any(c.get("type") == "laa_dashboard/save_config" for c in pg2.evaluate("window.calls")))
         # Location tab
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()

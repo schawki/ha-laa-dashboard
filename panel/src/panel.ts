@@ -65,12 +65,17 @@ class LaaPanel extends LitElement {
     this.preview = as ? await this.hass.callWS({ type: "laa_dashboard/view", ...(as === "__admin__" ? {} : { as_profile: as }) }) : undefined;
   }
   private async createDashboard() {
-    const path = this.cfg!.dashboard_path;
-    const existing: any[] = await this.hass.callWS({ type: "lovelace/dashboards/list" });
-    if (existing.some((d) => d.url_path === path)) { this.msg = this.tr("dashboardExists"); return; }
-    await this.hass.callWS({ type: "lovelace/dashboards/create", url_path: path, mode: "storage", title: this.tr("dashboardTitle"), icon: "mdi:home", show_in_sidebar: true, require_admin: false });
-    await this.hass.callWS({ type: "lovelace/config/save", url_path: path, config: { strategy: { type: "custom:laa-dashboard" } } });
-    this.msg = this.tr("dashboardCreated");
+    const path = this.cfg!.dashboard_path.trim().replace(/^\/+|\/+$/g, "");
+    if (!path.includes("-")) { this.msg = this.tr("dashboardNeedsHyphen"); return; }      // Home Assistant refuses a new dashboard address without one
+    try {
+      const existing: any[] = await this.hass.callWS({ type: "lovelace/dashboards/list" });
+      if (existing.some((d) => d.url_path === path)) { this.msg = this.tr("dashboardExists"); return; }
+      await this.hass.callWS({ type: "lovelace/dashboards/create", url_path: path, mode: "storage", title: this.tr("dashboardTitle"), icon: "mdi:home", show_in_sidebar: true, require_admin: false });
+      await this.hass.callWS({ type: "lovelace/config/save", url_path: path, config: { strategy: { type: "custom:laa-dashboard" } } });
+      this.msg = this.tr("dashboardCreated");
+    } catch (err: any) {
+      this.msg = `${this.tr("dashboardFailed")} ${err?.message ?? err?.code ?? ""}`.trim();
+    }
   }
 
   private checks(items: { id: string; name: string }[], chosen: string[], onChange: (id: string, on: boolean) => void) {

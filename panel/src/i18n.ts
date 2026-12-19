@@ -10,6 +10,7 @@ const en = {
   redirectHint: "Cosmetic: they can still open any page by typing its address.", dashboard: "Dashboard", dashboardPath: "Address of the dashboard",
   createDashboard: "Create the dashboard", dashboardExists: "The dashboard exists", dashboardCreated: "Dashboard created", dashboardTitle: "Maison",
   administrator: "administrator", entitiesCount: "entities",
+  dashboardNeedsHyphen: "Home Assistant needs a hyphen in the address of a new dashboard (for example laa-maison).", dashboardFailed: "The dashboard could not be created:",
   // 0.2: location and "Now"
   tabProfiles: "Profiles", tabLocation: "Location", now: "Now",
   locIntro: "Where each person is decides what the \"Now\" section shows. Nothing is created in Home Assistant: no entity, no helper.",
@@ -50,6 +51,7 @@ const fr: typeof en = {
   redirectHint: "Cosmétique : ils peuvent toujours ouvrir une page en tapant son adresse.", dashboard: "Tableau de bord", dashboardPath: "Adresse du tableau de bord",
   createDashboard: "Créer le tableau de bord", dashboardExists: "Le tableau de bord existe", dashboardCreated: "Tableau de bord créé", dashboardTitle: "Maison",
   administrator: "administrateur", entitiesCount: "entités",
+  dashboardNeedsHyphen: "Home Assistant exige un tiret dans l'adresse d'un nouveau tableau de bord (par exemple laa-maison).", dashboardFailed: "Le tableau de bord n'a pas pu être créé :",
   tabProfiles: "Profils", tabLocation: "Localisation", now: "Maintenant",
   locIntro: "L'endroit où se trouve chaque personne décide de ce qu'affiche la section « Maintenant ». Rien n'est créé dans Home Assistant : ni entité, ni assistant.",
   hsOn: "Home Structure est installé : les pièces habituelles de chacun servent quand la pièce n'est pas connue.",
