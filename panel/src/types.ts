@@ -24,10 +24,11 @@ export interface Activity {
 export interface LocationSettings {
   mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; ignore_charging: boolean; use_usual_rooms: boolean;
   activities: Activity[];
+  hints: { enabled: boolean; source: "home_structure" | "manual"; minutes: number; entities: { entity_id: string; area_id: string | null }[] };
 }
 export interface Location {
   state: "home" | "away" | "unknown"; area_id: string | null; area_name: string | null; zone: string | null; since: string | null; source: string | null;
-  assumed_room: boolean; mode: string; usual_area_ids: string[]; home_structure: boolean; simulated?: boolean; activity?: boolean;
+  assumed_room: boolean; mode: string; usual_area_ids: string[]; home_structure: boolean; simulated?: boolean; activity?: boolean; hint?: boolean;
 }
 export interface Now {
   location: Location | null; room: { id: string; name: string } | null; areas: Record<string, string>;
@@ -36,5 +37,5 @@ export interface Now {
 export interface Pick { entity_id: string; name: string; device: string | null; platform: string | null }
 export interface LocationCatalog {
   room_sources: Pick[]; trackers: Pick[]; charging: Pick[]; entity_sources: Pick[]; home_structure: boolean; entities: { entity_id: string; name: string }[];
-  users: { id: string; name: string; person: string | null; proposal: LocationSettings }[];
+  users: { id: string; name: string; person: string | null; proposal: LocationSettings; private_rooms: string[] }[];
 }

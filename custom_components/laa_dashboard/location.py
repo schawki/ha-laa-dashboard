@@ -18,6 +18,9 @@ A move to another room is accepted only once the new room has held for `stable_s
 accepted at once (trackers are already slow). Losing the room while still at home is not a move: the last room is kept.
 A device on charge can be ignored (option): a phone left charging is not where its owner is.
 
+Room hints come last and only as a hint: a presence sensor or a media player of a room only one person usually uses (their own bedroom)
+says someone may be there, not who. It is used only when the room is unknown or the devices have not moved for a while, and is shown as such.
+
 Activities come before all of that: an activity is an entity whose state says the person is busy somewhere precise (playing on the console of
 the living room, for example). While one is going on, the person is in its room; when it ends, the rules above apply again."""
 from __future__ import annotations
@@ -238,6 +241,40 @@ def activity_active(a: dict, state: str | None, confirm_state: str | None) -> bo
     return ok
 
 
+HINTS_HOME_STRUCTURE, HINTS_MANUAL = "home_structure", "manual"
+DEFAULT_HINT_MINUTES = 30
+HINT_ACTIVE = {"binary_sensor": {"on"}, "media_player": {"playing"}}
+
+
+def hint_signal(domain: str, state: str | None) -> bool:
+    """A presence sensor that sees someone, or a media player that plays."""
+    return state is not None and state.casefold() in HINT_ACTIVE.get(domain, set())
+
+
+def hint_wanted(value: Value, since: float | None, now: float, minutes: float) -> bool:
+    """A hint may be used only at home, when the room is unknown or nothing has moved for `minutes` (devices left lying somewhere)."""
+    if value.state != HOME:
+        return False
+    return value.area_id is None or since is None or now - since >= minutes * 60
+
+
+def normalize_hints(h: dict | None) -> dict:
+    h = h or {}
+    try:
+        minutes = max(1, min(1440, int(h.get("minutes", DEFAULT_HINT_MINUTES))))
+    except (TypeError, ValueError):
+        minutes = DEFAULT_HINT_MINUTES
+    entities, seen = [], set()
+    for e in h.get("entities") or []:
+        eid = e.get("entity_id") if isinstance(e, dict) else None
+        if isinstance(eid, str) and "." in eid and eid not in seen:
+            seen.add(eid)
+            area = e.get("area_id")
+            entities.append({"entity_id": eid.strip(), "area_id": area.strip() if isinstance(area, str) and area.strip() else None})
+    return {"enabled": bool(h.get("enabled", False)), "source": HINTS_MANUAL if h.get("source") == HINTS_MANUAL else HINTS_HOME_STRUCTURE,
+            "minutes": minutes, "entities": entities}
+
+
 def normalize_location(c: dict | None) -> dict:
     """A clean copy of one user's location settings."""
     c = c or {}
@@ -260,7 +297,7 @@ def normalize_location(c: dict | None) -> dict:
     return {"mode": mode, "entity_id": entity.strip() if isinstance(entity, str) and "." in entity else None,
             "devices": devices, "stable_seconds": stable, "ignore_charging": bool(c.get("ignore_charging", False)),
             "use_usual_rooms": bool(c.get("use_usual_rooms", True)),
-            "activities": activities}
+            "activities": activities, "hints": normalize_hints(c.get("hints"))}
 
 
 def watched_entities(c: dict) -> set[str]:

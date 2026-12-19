@@ -5,7 +5,8 @@ import type { Activity, Device, Location, LocationCatalog, LocationSettings, Now
 import { t, type Key } from "./i18n";
 import { isActive } from "./now-card";
 
-const EMPTY: LocationSettings = { mode: "none", entity_id: null, devices: [], stable_seconds: 10, ignore_charging: false, use_usual_rooms: true, activities: [] };
+const EMPTY: LocationSettings = { mode: "none", entity_id: null, devices: [], stable_seconds: 10, ignore_charging: false, use_usual_rooms: true, activities: [],
+  hints: { enabled: false, source: "home_structure", minutes: 30, entities: [] } };
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 export class LaaLocationTab extends LitElement {
@@ -38,6 +39,31 @@ export class LaaLocationTab extends LitElement {
     this.set(user, { activities: this.settings(user).activities.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
   }
   private csv(v: string) { return v.split(",").map((x) => x.trim()).filter(Boolean); }
+
+  private hintsBlock(user: string) {
+    const T = this.tr, s = this.settings(user), h = s.hints;
+    const setH = (patch: Partial<LocationSettings["hints"]>) => this.set(user, { hints: { ...h, ...patch } });
+    return html`<h3>${T("hints")}</h3><p class="hint">${T("hintsHint")}</p>
+      <div class="row"><label><input type="checkbox" .checked=${h.enabled} @change=${(e: Event) => setH({ enabled: (e.target as HTMLInputElement).checked })} /> ${T("hintsOn")}</label></div>
+      ${h.enabled ? html`
+        <div class="row"><label><input type="radio" name=${"hs-" + user} .checked=${h.source === "home_structure"} ?disabled=${!this.cat!.home_structure}
+            @change=${() => setH({ source: "home_structure" })} /> ${T("hintsFromHs")}</label>
+          ${h.source === "home_structure" ? html`<span class="hint">${(() => {
+            const rooms = this.cat!.users.find((x) => x.id === user)?.private_rooms ?? [];
+            return rooms.length ? rooms.map((r) => this.areas.find((a) => a.id === r)?.name ?? r).join(", ") : T("hintsNoRoom");
+          })()}</span>` : nothing}</div>
+        <div class="row"><label><input type="radio" name=${"hs-" + user} .checked=${h.source === "manual"} @change=${() => setH({ source: "manual" })} /> ${T("hintsManual")}</label></div>
+        ${h.source === "manual" ? html`${h.entities.map((e, i) => html`<div class="row">
+            <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${e.entity_id}
+              @change=${(ev: Event) => setH({ entities: h.entities.map((x, j) => (j === i ? { ...x, entity_id: (ev.target as HTMLInputElement).value.trim() } : x)) })} />
+            <select @change=${(ev: Event) => setH({ entities: h.entities.map((x, j) => (j === i ? { ...x, area_id: (ev.target as HTMLSelectElement).value || null } : x)) })}>
+              <option value="" ?selected=${!e.area_id}>${T("entityRoom")}</option>
+              ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === e.area_id}>${r.name}</option>`)}</select>
+            <button class="plain" @click=${() => setH({ entities: h.entities.filter((_x, j) => j !== i) })}>${T("remove")}</button></div>`)}
+          <button class="plain" @click=${() => setH({ entities: [...h.entities, { entity_id: "", area_id: null }] })}>+ ${T("addHint")}</button>` : nothing}
+        <div class="row"><label>${T("hintsMinutes")} <input type="number" min="1" max="1440" .value=${String(h.minutes)}
+          @change=${(e: Event) => setH({ minutes: Number((e.target as HTMLInputElement).value) || 30 })} /></label></div>` : nothing}`;
+  }
 
   private activity(user: string, a: Activity) {
     const T = this.tr, s = this.settings(user);
@@ -87,7 +113,7 @@ export class LaaLocationTab extends LitElement {
     if (!l) return "";
     const T = this.tr;
     let s = l.state === "home" ? T("stHome") : l.state === "away" ? T("stAway") : T("stUnknown");
-    if (l.state === "home") s += ` · ${l.area_name ? `${T("inRoom")} ${l.area_name}${l.assumed_room ? ` (${T("assumed")})` : ""}` : T("roomUnknown")}`;
+    if (l.state === "home") s += ` · ${l.area_name ? `${T("inRoom")} ${l.area_name}${l.assumed_room ? ` (${T("assumed")})` : ""}${l.hint ? ` (${T("hint")})` : ""}` : T("roomUnknown")}`;
     if (l.state === "away" && l.zone) s += ` · ${l.zone}`;
     if (l.source) s += ` · ${T("from")} ${l.source}`;
     if (l.since) s += ` · ${T("since")} ${new Date(l.since).toLocaleTimeString(this.hass?.language, { hour: "2-digit", minute: "2-digit" })}`;
@@ -135,6 +161,7 @@ export class LaaLocationTab extends LitElement {
       ${s.activities.map((a) => this.activity(u.id, a))}
       <button class="plain" @click=${() => this.set(u.id, { activities: [...s.activities, { id: uid(), name: "", entity_id: null, op: "is_not", values: [],
         area_id: null, confirm_entity: null, confirm_values: [] }] })}>+ ${T("addActivity")}</button>
+      ${this.hintsBlock(u.id)}
       ${c.home_structure ? html`<div class="row"><label><input type="checkbox" .checked=${s.use_usual_rooms} @change=${(e: Event) => this.set(u.id, { use_usual_rooms: (e.target as HTMLInputElement).checked })} /> ${T("useUsual")}</label></div>` : nothing}
     </div>`;
   }

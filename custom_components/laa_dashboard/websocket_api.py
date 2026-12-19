@@ -152,7 +152,7 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
     if "locations" in msg:
         options[OPT_LOCATIONS] = {uid: c for uid, c in ((u, loc.normalize_location(raw)) for u, raw in msg["locations"].items())
-                                  if c["mode"] != loc.MODE_NONE or c["devices"] or c["entity_id"] or c["activities"]}
+                                  if c["mode"] != loc.MODE_NONE or c["devices"] or c["entity_id"] or c["activities"] or c["hints"]["enabled"]}
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], get_config(hass))
 
@@ -217,6 +217,8 @@ async def ws_location_catalog(hass, connection, msg):
     out = guide.catalog(hass, users)
     manager = _manager(hass)
     out["home_structure"] = bool(manager and manager.usual is not None)
+    for u in out["users"]:
+        u["private_rooms"] = manager.private_rooms(u["id"]) if manager else []
     out["entities"] = sorted(({"entity_id": s.entity_id, "name": s.name} for s in hass.states.async_all()), key=lambda x: x["entity_id"])
     connection.send_result(msg["id"], out)
 

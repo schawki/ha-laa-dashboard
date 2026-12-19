@@ -32,6 +32,10 @@ const en = {
   addActivity: "Add an activity", activityName: "Name", activityEntity: "Entity", opIs: "is one of", opIsNot: "is none of (and known)",
   activityValues: "Values, separated by commas", activityRoom: "Room", entityRoom: "The entity's room", confirmEntity: "Confirmation (optional)",
   confirmValues: "Confirmation values", entityPick: "Type or choose an entity", activityNoRoom: "This entity has no room: choose one.",
+  hints: "Room hints", hintsHint: "A presence sensor or a media player of a room says someone may be there, not who. It is used only as a hint: when the room is unknown, or when the devices have not moved for a while.",
+  hintsOn: "Use room hints", hintsFromHs: "From Home Structure: the presence sensor and the media players of the rooms this person is the only usual occupant of",
+  hintsManual: "Chosen here", hintsMinutes: "Minutes without movement before a hint counts", addHint: "Add an entity", hint: "hint",
+  hintsNoRoom: "No room of which this person is the only usual occupant in Home Structure.",
   otherAccounts: "Accounts without a person",
   otherAccountsHint: "Accounts that no person is linked to: usually services and devices (MQTT, panels, bridges). Link a person to an account in Settings > People to list it above.",
 };
@@ -67,6 +71,10 @@ const fr: typeof en = {
   addActivity: "Ajouter une activité", activityName: "Nom", activityEntity: "Entité", opIs: "est l'une de", opIsNot: "n'est aucune de (et est connue)",
   activityValues: "Valeurs, séparées par des virgules", activityRoom: "Pièce", entityRoom: "La pièce de l'entité", confirmEntity: "Confirmation (facultative)",
   confirmValues: "Valeurs de confirmation", entityPick: "Tapez ou choisissez une entité", activityNoRoom: "Cette entité n'a pas de pièce : choisissez-en une.",
+  hints: "Indices de pièce", hintsHint: "Un capteur de présence ou un lecteur d'une pièce dit que quelqu'un y est peut-être, pas qui. Il ne sert que d'indice : quand la pièce est inconnue, ou quand les appareils n'ont pas bougé depuis un moment.",
+  hintsOn: "Utiliser les indices de pièce", hintsFromHs: "D'après Home Structure : le capteur de présence et les lecteurs des pièces dont cette personne est le seul occupant habituel",
+  hintsManual: "Choisis ici", hintsMinutes: "Minutes sans mouvement avant qu'un indice compte", addHint: "Ajouter une entité", hint: "indice",
+  hintsNoRoom: "Aucune pièce dont cette personne soit le seul occupant habituel dans Home Structure.",
   otherAccounts: "Comptes sans personne",
   otherAccountsHint: "Comptes auxquels aucune personne n'est liée : en général des services et des appareils (MQTT, écrans, passerelles). Liez une personne à un compte dans Paramètres > Personnes pour le voir plus haut.",
 };

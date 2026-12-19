@@ -162,3 +162,16 @@ def test_room_from_another_device_when_the_last_mover_has_none():
     assert t.result()[:2] == (H(loc.HOME, area_id="office"), "phone")
     t.observe("watch", H(loc.AWAY), 30)                                    # leaving still wins
     assert t.result()[:2] == (H(loc.AWAY), "watch")
+
+
+def test_hints_only_when_uncertain():
+    now = 10_000
+    assert loc.hint_wanted(H(loc.HOME), now - 10, now, 30)                                    # room unknown
+    assert not loc.hint_wanted(H(loc.HOME, area_id="office"), now - 600, now, 30)              # moved 10 min ago
+    assert loc.hint_wanted(H(loc.HOME, area_id="office"), now - 1900, now, 30)                 # still for 31 min
+    assert not loc.hint_wanted(H(loc.AWAY), now - 99999, now, 30)                              # never when away
+    assert loc.hint_signal("binary_sensor", "on") and loc.hint_signal("media_player", "playing")
+    assert not loc.hint_signal("media_player", "paused") and not loc.hint_signal("binary_sensor", "off")
+    twice = [{"entity_id": "binary_sensor.p"}, {"entity_id": "binary_sensor.p"}]
+    h = loc.normalize_hints({"enabled": True, "source": "manual", "minutes": "0", "entities": twice})
+    assert h["minutes"] == 1 and len(h["entities"]) == 1 and loc.normalize_hints(None)["source"] == "home_structure"

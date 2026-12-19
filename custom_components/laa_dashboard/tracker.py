@@ -12,7 +12,7 @@ from typing import Any
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from . import location as loc
@@ -51,6 +51,27 @@ async def usual_rooms(hass: HomeAssistant) -> dict[str, list[str]] | None:
     return out
 
 
+async def room_presence(hass: HomeAssistant) -> dict[str, str]:
+    """{area id: the presence sensor Home Structure chose for the room} (category occupancy, else presence, else motion), or {}."""
+    if not hass.services.has_service(HS_DOMAIN, "get_room_sensors"):
+        return {}
+    try:
+        resp = await hass.services.async_call(HS_DOMAIN, "get_room_sensors", {}, blocking=True, return_response=True)
+    except Exception as err:  # noqa: BLE001 - optional
+        _LOGGER.debug("Home Structure did not give the room sensors: %s", err)
+        return {}
+    out: dict[str, str] = {}
+    for room in (resp or {}).get("rooms") or []:
+        by_key = {t.get("key"): t for t in room.get("types") or [] if isinstance(t, dict)}
+        for key in ("binary_sensor.occupancy", "binary_sensor.presence", "binary_sensor.motion"):
+            t = by_key.get(key)
+            chosen = (t or {}).get("primary") or next((x.get("entity_id") for x in (t or {}).get("sensors") or []), None)
+            if room.get("area_id") and chosen:
+                out[room["area_id"]] = chosen
+                break
+    return out
+
+
 class LocationManager:
     def __init__(self, hass: HomeAssistant, settings: dict[str, dict]) -> None:
         self.hass = hass
@@ -63,6 +84,8 @@ class LocationManager:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._timers: dict[str, CALLBACK_TYPE] = {}
         self._hs_retry: CALLBACK_TYPE | None = None
+        self.presence: dict[str, str] = {}             # {area id: presence sensor} from Home Structure
+        self._hint_unsub: CALLBACK_TYPE | None = None
 
     # ----- life cycle -----
     async def async_start(self) -> None:
@@ -81,6 +104,8 @@ class LocationManager:
         if self.hass.state is not CoreState.running:       # read Home Structure again once everything has started
             self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_structure))
         self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
+        if any(c["hints"]["enabled"] for c in self.settings.values()):   # "nothing has moved for N minutes" happens without any event
+            self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, timedelta(seconds=60)))
         for uid in self.all_users():
             self._results[uid] = self._compute(uid)
         now = dt_util.utcnow().timestamp()
@@ -140,6 +165,9 @@ class LocationManager:
         if self._hs_retry is not None:
             self._hs_retry()
             self._hs_retry = None
+        if self._hint_unsub is not None:
+            self._hint_unsub()
+            self._hint_unsub = None
         self._unsubs.clear()
         self._timers.clear()
 
@@ -206,6 +234,62 @@ class LocationManager:
                 best = (a, area, s.last_changed.timestamp())
         return best
 
+    def private_rooms(self, uid: str) -> list[str]:
+        """The rooms this user is the only usual occupant of (Home Structure)."""
+        rooms: dict[str, list[str]] = {}
+        for user, areas in (self.usual or {}).items():
+            for a in areas:
+                rooms.setdefault(a, []).append(user)
+        return sorted(a for a, users in rooms.items() if users == [uid])
+
+    def hint_entities(self, uid: str) -> list[tuple[str, str]]:
+        """[(entity id, area id)] that can hint at where this user is."""
+        c = self.settings.get(uid)
+        if c is None or not c["hints"]["enabled"]:
+            return []
+        h = c["hints"]
+        if h["source"] == loc.HINTS_MANUAL:
+            out = [(e["entity_id"], e["area_id"] or self.entity_area(e["entity_id"])) for e in h["entities"]]
+            return [(e, a) for e, a in out if a]
+        out = []
+        rooms = set(self.private_rooms(uid))
+        for area in sorted(rooms):
+            if area in self.presence:
+                out.append((self.presence[area], area))
+        for e in er.async_get(self.hass).entities.values():
+            if e.domain == "media_player" and not e.disabled and (area := self.entity_area(e.entity_id)) in rooms:
+                out.append((e.entity_id, area))
+        return out
+
+    def _watch_hints(self) -> None:
+        if self._hint_unsub is not None:
+            self._hint_unsub()
+            self._hint_unsub = None
+        ids = sorted({e for uid in self.settings for e, _a in self.hint_entities(uid)})
+        if ids:
+            self._hint_unsub = async_track_state_change_event(self.hass, ids, self._on_hint)
+
+    @callback
+    def _on_hint(self, _event: Event) -> None:
+        for uid, c in self.settings.items():
+            if c["hints"]["enabled"]:
+                self._publish(uid)
+
+    @callback
+    def _on_tick(self, _now: Any) -> None:
+        for uid, c in self.settings.items():
+            if c["hints"]["enabled"]:
+                self._publish(uid)
+
+    def _hint(self, uid: str) -> tuple[str, str] | None:
+        """(area, entity) of the active hint that changed last, or None."""
+        best = None
+        for eid, area in self.hint_entities(uid):
+            s = self.hass.states.get(eid)
+            if s is not None and loc.hint_signal(s.domain, s.state) and (best is None or s.last_changed > best[2]):
+                best = (area, eid, s.last_changed)
+        return (best[0], best[1]) if best else None
+
     def _compute(self, uid: str) -> dict:
         c = self.settings.get(uid) or loc.normalize_location(None)
         source, since, mode = None, None, c["mode"]
@@ -226,13 +310,19 @@ class LocationManager:
             ps = self.hass.states.get(pid) if pid else None
             if ps and (pv := loc.tracker_value(ps.state)):
                 value, since, source = pv, ps.last_changed.timestamp(), pid
+        hinted = False
+        wanted = activity is None and c["hints"]["enabled"] and loc.hint_wanted(value, since, dt_util.utcnow().timestamp(), c["hints"]["minutes"])
+        if wanted and (h := self._hint(uid)) is not None:
+            area, eid = h
+            st = self.hass.states.get(eid)
+            value, source, hinted = loc.Value(loc.HOME, area_id=area), (st.name if st else eid), True
         usual = (self.usual or {}).get(uid, [])
         assumed = False
-        if c["use_usual_rooms"]:
+        if c["use_usual_rooms"] and not hinted:
             value, assumed = loc.with_usual_room(value, usual)
         return {"state": value.state, "area_id": value.area_id, "area_name": self.area_name(value.area_id), "zone": value.zone,
                 "since": dt_util.utc_from_timestamp(since).isoformat() if since else None, "source": source, "assumed_room": assumed,
-                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": activity is not None}
+                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": activity is not None, "hint": hinted}
 
     # ----- events -----
     def _publish(self, uid: str) -> None:
@@ -289,6 +379,8 @@ class LocationManager:
             self._hs_retry()
             self._hs_retry = None
         self.usual = await usual_rooms(self.hass)
+        self.presence = await room_presence(self.hass) if self.usual is not None else {}
+        self._watch_hints()
         for uid in self.all_users():
             self._publish(uid)
         if self.usual is None and self.hass.config_entries.async_entries(HS_DOMAIN) and attempt < len(HS_RETRY_DELAYS):

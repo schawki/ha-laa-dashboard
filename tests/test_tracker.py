@@ -250,3 +250,50 @@ async def test_activity_with_a_chosen_room_and_no_device(hass, house, hass_admin
     await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "activities": [
         {"id": "a", "entity_id": "sensor.lone_game", "op": "is", "values": ["Chess"], "area_id": house["kitchen"]}]}}})
     assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]
+
+
+async def _hs_with_private_room(hass, user_id, room, sensor):
+    async def occupants(call):
+        return {"rooms": {room: [user_id]}, "users": [{"id": user_id, "area_ids": [room]}]}
+
+    async def room_sensors(call):
+        return {"rooms": [{"area_id": room, "types": [{"key": "binary_sensor.occupancy", "primary": sensor, "sensors": [{"entity_id": sensor}]}]}]}
+    hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register("home_structure", "get_room_sensors", room_sensors, supports_response=SupportsResponse.ONLY)
+
+
+async def test_hint_from_home_structure_only_when_devices_are_still(hass, house, hass_admin_user, freezer):
+    kitchen = house["kitchen"]
+    await _hs_with_private_room(hass, hass_admin_user.id, kitchen, "binary_sensor.kitchen_presence")
+    hass.states.async_set("binary_sensor.kitchen_presence", "off")
+    calc = {**CALC, "stable_seconds": 0, "hints": {"enabled": True, "source": "home_structure", "minutes": 30}}
+    await setup_entry(hass, {"locations": {hass_admin_user.id: calc}})
+    hass.states.async_set("binary_sensor.kitchen_presence", "on")
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == house["office"] and not loc["hint"]                        # the devices moved just now: no hint
+    freezer.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == kitchen and loc["hint"] and not loc["activity"]            # devices still for 31 min: the hint counts
+    hass.states.async_set("sensor.phone_area", "Kitchen", {"area_id": kitchen})        # the phone moves (no stability delay here)
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == kitchen and not loc["hint"] and loc["source"] == "Phone"  # a device moved: it wins, no hint
+
+
+async def test_hint_manual_and_room_unknown(hass, house, hass_admin_user):
+    hass.states.async_set("media_player.kid_speaker", "playing")
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "hints": {
+        "enabled": True, "source": "manual", "entities": [{"entity_id": "media_player.kid_speaker", "area_id": house["kitchen"]}]}}}})
+    loc = await _location(hass, hass_admin_user)                                         # the person says home, the room is unknown
+    assert loc["area_id"] == house["kitchen"] and loc["hint"]
+
+
+async def test_hint_never_for_a_shared_room(hass, house, hass_admin_user):
+    async def occupants(call):
+        return {"rooms": {}, "users": [{"id": hass_admin_user.id, "area_ids": [house["kitchen"]]}, {"id": "other", "area_ids": [house["kitchen"]]}]}
+    hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "hints": {"enabled": True}}}})
+    assert hass.data[DOMAIN]["manager"].private_rooms(hass_admin_user.id) == []

@@ -17,9 +17,9 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
         "home_structure": True, "entities": [{"entity_id": "sensor.ban_now_playing", "name": "Now playing"}], "users": [{"id": "u1", "name": "Adam", "person": "person.adam", "proposal": {"mode": "calculated", "entity_id": None,
         "devices": [{"id": "d1", "name": "Phone", "room_entity": "sensor.phone_area", "trackers": [], "charging_entity": None}], "stable_seconds": 10,
-        "ignore_charging": False, "use_usual_rooms": True}},
+        "ignore_charging": False, "use_usual_rooms": True}, "private_rooms": ["salon"]},
         {"id": "svc", "name": "Mosquitto", "person": None, "proposal": {"mode": "none", "entity_id": None, "devices": [], "stable_seconds": 10,
-         "ignore_charging": False, "use_usual_rooms": True}}]}
+         "ignore_charging": False, "use_usual_rooms": True}, "private_rooms": []}]}
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
@@ -107,6 +107,12 @@ def main():
         saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         act = saved["locations"]["u1"]["activities"]
         check("an activity is added and saved", len(act) == 1 and act[0]["entity_id"] == "sensor.ban_now_playing" and act[0]["op"] == "is_not")
+        pg2.locator("laa-location-tab >> text=Use room hints").first.click()
+        check("hints from Home Structure name the private room", pg2.locator("laa-location-tab >> text=Salon").count() >= 1)
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click()
+        pg2.wait_for_timeout(200)
+        saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("hints are saved", saved["locations"]["u1"]["hints"] == {"enabled": True, "source": "home_structure", "minutes": 30, "entities": []})
         check("the entity picker lists the entities", pg2.locator("laa-location-tab datalist#laa-entities option").count() == 1)
         sels = pg2.locator("laa-location-tab select")
         sels.nth(sels.count() - 2).select_option("u1")
