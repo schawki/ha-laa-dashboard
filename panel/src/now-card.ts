@@ -104,12 +104,19 @@ class LaaNowCard extends LitElement {
     const on = (e: { entity_id: string; domain: string }) => isActive(e.domain, states[e.entity_id]?.state);
     let body: unknown = nothing;
     if (n?.location?.state === "home" && n.room) {
+      // In the room where the person is: the essential controls always (on first), the rest when it runs, the others folded.
+      const essential = new Set(n.essential_domains ?? ["light", "climate", "fan", "cover"]);
       const here = n.entities.filter((e) => e.area_id === n.room!.id);
-      const active = here.filter(on), others = here.filter((e) => !on(e));
-      body = html`${active.length ? html`<h3>${this.tr("activeHere")}</h3>${this.block("here", active, true)}` : nothing}
+      const controls = [...here.filter((e) => essential.has(e.domain) && on(e)), ...here.filter((e) => essential.has(e.domain) && !on(e))];
+      const rest = here.filter((e) => !essential.has(e.domain));
+      const running = rest.filter(on), others = rest.filter((e) => !on(e));
+      const lightsOn = controls.filter((e) => e.domain === "light" && on(e)).map((e) => e.entity_id);
+      body = html`${controls.length ? html`<h3>${this.tr("controlsHere")}</h3>
+          ${lightsOn.length >= 2 ? html`<button class="off" @click=${() => this.hass.callService("homeassistant", "turn_off", { entity_id: lightsOn })}>${this.tr("allLightsOff")}</button>` : nothing}
+          <div class="grid">${controls.map((e) => html`<div class=${on(e) ? "on" : ""}>${this.tile(e.entity_id)}</div>`)}</div>` : nothing}
+        ${running.length ? html`<h3>${this.tr("activeHere")}</h3>${this.block("here", running, true)}` : nothing}
         ${!here.length ? html`<p class="hint">${this.tr("nothingHere")}</p>` : nothing}
-        ${others.length && !active.length ? html`<h3>${this.tr("alsoHere")}</h3>${this.block("others", others, false)}` : nothing}
-        ${others.length && active.length ? html`<button class="line" aria-expanded=${this.showOthers} @click=${() => (this.showOthers = !this.showOthers)}>
+        ${others.length ? html`<button class="line" aria-expanded=${this.showOthers} @click=${() => (this.showOthers = !this.showOthers)}>
           <span>${this.tr("alsoHere")} (${others.length})</span><span class="chev">${this.showOthers ? "▴" : "▾"}</span></button>
           ${this.showOthers ? this.block("others", others, false) : nothing}` : nothing}`;
     } else if (n?.location) {

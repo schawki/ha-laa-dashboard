@@ -322,6 +322,9 @@ async def test_switches_hidden_unless_listed(hass, hass_ws_client, house, hass_a
     r = await call(c, type="laa_dashboard/subscribe_now")
     ev = await next_event(c)
     assert not any(e["domain"] == "switch" for e in ev["entities"])
+    assert ev["essential_domains"] == ["climate", "cover", "fan", "light"]                    # always shown in the room where one is
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], essential_domains=["light", "media_player", "nope"])
+    assert r["result"]["essential_domains"] == ["light", "media_player"]
     r = await call(c, type="laa_dashboard/save_config", profiles=[], shown_switches=["switch.kettle_plug", "light.not_a_switch"])
     assert r["result"]["shown_switches"] == ["switch.kettle_plug"] and r["result"]["hide_switches"] is True
     await hass.async_block_till_done()

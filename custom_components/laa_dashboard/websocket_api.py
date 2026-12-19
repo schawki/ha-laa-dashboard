@@ -11,7 +11,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
 from . import guide, location as loc, now as now_mod, rules, view
-from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_HIDE_SWITCHES, OPT_LOCATIONS,
+from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE,
+                    OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_LOCATIONS,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
@@ -30,7 +31,8 @@ def get_config(hass: HomeAssistant) -> dict:
             "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()},
             "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x}),
             "hide_switches": bool(o.get(OPT_HIDE_SWITCHES, True)),
-            "shown_switches": sorted({x for x in o.get(OPT_SHOWN_SWITCHES) or [] if isinstance(x, str) and x.startswith("switch.")})}
+            "shown_switches": sorted({x for x in o.get(OPT_SHOWN_SWITCHES) or [] if isinstance(x, str) and x.startswith("switch.")}),
+            "essential_domains": sorted({d for d in o.get(OPT_ESSENTIAL_DOMAINS, DEFAULT_ESSENTIAL_DOMAINS) if d in now_mod.NOW_DOMAINS})}
 
 
 def shown_entities(hass: HomeAssistant, cfg: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
@@ -79,7 +81,9 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
         location["area_name"] = manager.area_name(location["area_id"]) if manager else None
     cfg = get_config(hass)
     _floors, areas, entities = shown_entities(hass, cfg)
-    return now_mod.build(location, areas, entities, profile, hidden=set(cfg["now_hidden"]))
+    out = now_mod.build(location, areas, entities, profile, hidden=set(cfg["now_hidden"]))
+    out["essential_domains"] = cfg["essential_domains"]
+    return out
 
 
 def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict:
@@ -140,7 +144,8 @@ async def ws_get_config(hass, connection, msg):
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/save_config", vol.Required("profiles"): [dict],
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
                                   vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
-                                  vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str]})
+                                  vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str],
+                                  vol.Optional("essential_domains"): [str]})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -162,6 +167,8 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_REDIRECT] = msg["redirect_non_admins"]
     if msg.get("dashboard_path"):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
+    if "essential_domains" in msg:
+        options[OPT_ESSENTIAL_DOMAINS] = sorted({d for d in msg["essential_domains"] if d in now_mod.NOW_DOMAINS})
     if "hide_switches" in msg:
         options[OPT_HIDE_SWITCHES] = msg["hide_switches"]
     if "shown_switches" in msg:
@@ -219,7 +226,8 @@ async def ws_subscribe_now(hass, connection, msg):
         if uid is not None and uid != target:
             return
         allowed, profile = access()
-        payload = build_now(hass, target, profile, simulate) if allowed else {"location": None, "room": None, "areas": {}, "entities": []}
+        payload = build_now(hass, target, profile, simulate) if allowed else {"location": None, "room": None, "areas": {}, "entities": [],
+                                                                               "essential_domains": []}
         connection.send_message(websocket_api.event_message(msg["id"], payload))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NOW, send)

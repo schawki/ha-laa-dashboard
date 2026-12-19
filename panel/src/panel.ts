@@ -126,6 +126,11 @@ class LaaPanel extends LitElement {
       <h2>${T("dashboard")}</h2>
       <div class="row"><label>${T("dashboardPath")} <input type="text" .value=${this.cfg.dashboard_path} @input=${(e: Event) => (this.cfg = { ...this.cfg!, dashboard_path: (e.target as HTMLInputElement).value })} /></label>
         <button class="plain" @click=${this.createDashboard}>${T("createDashboard")}</button></div>
+      <h2>${T("essentialDomains")}</h2><p class="hint">${T("essentialHint")}</p>
+      <div class="checks">${["light", "climate", "fan", "cover", "media_player", "humidifier", "vacuum", "lock", "valve", "water_heater", "lawn_mower", "switch"].map((d) => html`<label>
+        <input type="checkbox" .checked=${(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"]).includes(d)}
+          @change=${(e: Event) => (this.cfg = { ...this.cfg!, essential_domains: this.toggle(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"], d, (e.target as HTMLInputElement).checked) })} />
+        ${this.hass?.localize?.(`component.${d}.title`) || d}</label>`)}</div>
       <h2>${T("shownSwitches")}</h2>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.hide_switches ?? true}
         @change=${(e: Event) => (this.cfg = { ...this.cfg!, hide_switches: (e.target as HTMLInputElement).checked })} /> ${T("hideSwitches")}</label></div>

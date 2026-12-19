@@ -11,7 +11,9 @@ LOC = {"state": "home", "area_id": "salon", "area_name": "Salon", "zone": None, 
        "mode": "calculated", "usual_area_ids": [], "home_structure": True}
 NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": {"salon": "Salon", "bureau": "Bureau"},
             "entities": [{"entity_id": f"light.l{i}", "domain": "light", "area_id": "salon"} for i in range(3)]
-                        + [{"entity_id": "switch.plug", "domain": "switch", "area_id": "salon"}, {"entity_id": "light.desk", "domain": "light", "area_id": "bureau"}]}
+                        + [{"entity_id": "light.off", "domain": "light", "area_id": "salon"}, {"entity_id": "media_player.tv", "domain": "media_player", "area_id": "salon"},
+                           {"entity_id": "switch.plug", "domain": "switch", "area_id": "salon"}, {"entity_id": "light.desk", "domain": "light", "area_id": "bureau"}],
+            "essential_domains": ["climate", "cover", "fan", "light"]}
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
@@ -21,6 +23,7 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
         {"id": "svc", "name": "Mosquitto", "person": None, "proposal": {"mode": "none", "entity_id": None, "devices": [], "stable_seconds": 10,
          "ignore_charging": False, "use_usual_rooms": True}, "private_rooms": []}]}
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
+          "light.off": {"state": "off", "attributes": {"friendly_name": "Off lamp"}}, "media_player.tv": {"state": "playing", "attributes": {"friendly_name": "TV"}},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
 CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None}], "domains": ["camera", "light", "switch"],
@@ -64,14 +67,14 @@ def main():
         pg.evaluate("()=>{const c=document.createElement('laa-now-card'); c.setConfig({}); c.hass=window.hass; c.id='now'; document.body.appendChild(c);}")
         pg.wait_for_selector("#now >> text=You are in")
         check("headline names the room", "Salon" in pg.locator("#now .head").inner_text())
-        check("3 lights on in the room: one line", pg.locator("#now >> text=· 3 on").count() == 1 and pg.locator("#now .tile").count() == 0)
+        tiles = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.tile')].map(t=>t.textContent)")
+        check("the room's lights are always there, on ones first, the off one too", tiles[:4] == ["light.l0", "light.l1", "light.l2", "light.off"])
+        check("a playing TV shows as running", "media_player.tv" in tiles and pg.locator("#now >> text=Running here").count() >= 1)
         shadow = "document.querySelector('#now').shadowRoot.textContent"
         check("the light in another room is not shown", "light.desk" not in pg.evaluate(shadow) and "Salon" in pg.evaluate(shadow))
-        check("what is off is folded", pg.locator("#now >> text=Also in this room (1)").count() == 1)
-        pg.locator("#now >> text=· 3 on").click()
-        check("opening the line shows the tiles", pg.locator("#now .tile").count() == 3)
-        pg.locator("#now >> text=Turn all off").click()
-        check("turn all off calls the service for the 3 lights", any(c.get("service", [None, None, {}])[2].get("entity_id") == ["light.l0", "light.l1", "light.l2"] for c in pg.evaluate("window.calls") if "service" in c))
+        check("a plug that is off is folded", pg.locator("#now >> text=Also in this room (1)").count() == 1 and "switch.plug" not in tiles)
+        pg.locator("#now >> text=Turn the lights off").click()
+        check("turning the lights off calls the service for the 3 lit ones", any(c.get("service", [None, None, {}])[2].get("entity_id") == ["light.l0", "light.l1", "light.l2"] for c in pg.evaluate("window.calls") if "service" in c))
         pg.evaluate("(n)=>window.subs[window.subs.length-1](n)", NOW_AWAY)
         pg.wait_for_selector("#now >> text=Still on at home")
         txt = pg.evaluate(shadow)

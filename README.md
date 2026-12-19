@@ -24,7 +24,7 @@
 - **Plugs and switches hidden by default** (0.2.7): a plug can power something important, so none is shown in the dashboard unless listed in the panel (a box turns this off). Lights made from a plug stay. Display filter only, like the rest.
 - **Guided setup**: a proposal built from the trackers already attached to the user's `person` in Home Assistant, with the room source and charging entity found on the same devices. Computers with the companion app are left out. Nothing is guessed from names, and **nothing is created** in Home Assistant (no entity, no helper).
 - **Home Structure is optional.** When it is installed, a person at home in an unknown room who has a single usual room is assumed to be there (marked as such; can be turned off per person).
-- **"Now" view**, first in the dashboard and live: where you are; in a room, what is on there (three or more of one type folded into one line, with *turn all off* for lights, switches and fans) and, folded, the rest of the room; away, what is still on at home, by room. Only what the person's profile allows.
+- **"Now" view**, first in the dashboard and live: where you are; in a room, its **essential controls always**, on or off, lit ones first (lights, climate, fans, covers by default, a setting in the panel, since 0.2.8; *turn the lights off* when two or more are on), then the other devices that are running (three or more of one type folded into one line, with *turn all off*) and, folded, the rest of the room; away, what is still on at home, by room. Only what the person's profile allows.
 - **Preview** of anyone's "Now", with a simulated location (a room, or away), in the Location tab.
 
 ## Install

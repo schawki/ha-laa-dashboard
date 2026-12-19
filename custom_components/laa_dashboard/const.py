@@ -16,3 +16,5 @@ DATA_MANAGER = "manager"
 OPT_NOW_HIDDEN = "now_hidden"            # entities never shown in "Now" (indicators the rules cannot tell from devices)
 OPT_HIDE_SWITCHES = "hide_switches"      # plugs and switches are left out of the dashboard unless listed in OPT_SHOWN_SWITCHES (default: True)
 OPT_SHOWN_SWITCHES = "shown_switches"
+OPT_ESSENTIAL_DOMAINS = "essential_domains"   # in the room where the person is, these are always shown, on or off
+DEFAULT_ESSENTIAL_DOMAINS = ["climate", "cover", "fan", "light"]
