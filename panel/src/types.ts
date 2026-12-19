@@ -17,12 +17,17 @@ export interface View {
 
 // ---- 0.2: location ----
 export interface Device { id: string; name: string; room_entity: string | null; trackers: string[]; charging_entity: string | null }
+export interface Activity {
+  id: string; name: string; entity_id: string | null; op: "is" | "is_not"; values: string[]; area_id: string | null;
+  confirm_entity: string | null; confirm_values: string[];
+}
 export interface LocationSettings {
   mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; ignore_charging: boolean; use_usual_rooms: boolean;
+  activities: Activity[];
 }
 export interface Location {
   state: "home" | "away" | "unknown"; area_id: string | null; area_name: string | null; zone: string | null; since: string | null; source: string | null;
-  assumed_room: boolean; mode: string; usual_area_ids: string[]; home_structure: boolean; simulated?: boolean;
+  assumed_room: boolean; mode: string; usual_area_ids: string[]; home_structure: boolean; simulated?: boolean; activity?: boolean;
 }
 export interface Now {
   location: Location | null; room: { id: string; name: string } | null; areas: Record<string, string>;
@@ -30,6 +35,6 @@ export interface Now {
 }
 export interface Pick { entity_id: string; name: string; device: string | null; platform: string | null }
 export interface LocationCatalog {
-  room_sources: Pick[]; trackers: Pick[]; charging: Pick[]; entity_sources: Pick[]; home_structure: boolean;
+  room_sources: Pick[]; trackers: Pick[]; charging: Pick[]; entity_sources: Pick[]; home_structure: boolean; entities: { entity_id: string; name: string }[];
   users: { id: string; name: string; person: string | null; proposal: LocationSettings }[];
 }

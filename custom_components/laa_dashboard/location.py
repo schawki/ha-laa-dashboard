@@ -16,7 +16,10 @@ Rules for one device:
   4. Else nothing is known about it.
 A move to another room is accepted only once the new room has held for `stable_seconds` (rooms flicker at boundaries). Leaving or coming home is
 accepted at once (trackers are already slow). Losing the room while still at home is not a move: the last room is kept.
-A device on charge can be ignored (option): a phone left charging is not where its owner is."""
+A device on charge can be ignored (option): a phone left charging is not where its owner is.
+
+Activities come before all of that: an activity is an entity whose state says the person is busy somewhere precise (playing on the console of
+the living room, for example). While one is going on, the person is in its room; when it ends, the rules above apply again."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -164,16 +167,23 @@ class UserTracker:
 
     def result(self) -> tuple[Value, str | None, float]:
         """(value, id of the device it comes from, since). The device that moved last wins; ignored and unknown devices do not count,
-        unless all known devices are ignored (then they count, rather than knowing nothing)."""
+        unless all known devices are ignored (then they count, rather than knowing nothing). When it is at home without a room, the room
+        comes from the device at home that moved last among those that know theirs."""
         def pick(candidates):
             best = None
             for did, d in candidates:
                 if d.accepted.state != UNKNOWN and (best is None or d.accepted_at > best[1].accepted_at):
                     best = (did, d)
             return best
-        best = pick((k, d) for k, d in self.devices.items() if not d.ignored) or pick(self.devices.items())
+        counted = [(k, d) for k, d in self.devices.items() if not d.ignored] or list(self.devices.items())
+        best = pick(counted)
         if best is None:
             return UNKNOWN_VALUE, None, 0.0
+        if best[1].accepted.state == HOME and best[1].accepted.area_id is None:
+            # at home but this device does not know the room: the room of the device at home that moved last, if one knows it
+            roomed = pick((k, d) for k, d in counted if d.accepted.state == HOME and d.accepted.area_id is not None)
+            if roomed is not None:
+                return roomed[1].accepted, roomed[0], roomed[1].accepted_at
         return best[1].accepted, best[0], best[1].accepted_at
 
 
@@ -198,6 +208,36 @@ def normalize_device(d: dict) -> dict:
             "trackers": sorted({t.strip() for t in d.get("trackers") or [] if isinstance(t, str) and "." in t}), "charging_entity": ent("charging_entity")}
 
 
+def _values(v) -> list[str]:
+    items = v.split(",") if isinstance(v, str) else (v or [])
+    return [x.strip() for x in items if isinstance(x, str) and x.strip()]
+
+
+def normalize_activity(a: dict) -> dict:
+    """{id, name, entity_id, op ("is" / "is_not"), values, area_id (None: the entity's own room), confirm_entity, confirm_values}."""
+    def ent(k):
+        v = a.get(k)
+        return v.strip() if isinstance(v, str) and "." in v else None
+    area = a.get("area_id")
+    return {"id": str(a["id"]), "name": str(a.get("name") or "").strip(), "entity_id": ent("entity_id"),
+            "op": "is_not" if a.get("op") == "is_not" else "is", "values": _values(a.get("values")),
+            "area_id": area.strip() if isinstance(area, str) and area.strip() else None,
+            "confirm_entity": ent("confirm_entity"), "confirm_values": _values(a.get("confirm_values"))}
+
+
+def activity_active(a: dict, state: str | None, confirm_state: str | None) -> bool:
+    """Whether an activity is going on. "is": the state is one of the values. "is_not": the state is known and none of the values (unknown and
+    unavailable never count as an activity). With a confirmation entity, its state must also be one of the confirmation values."""
+    if state is None or not a["entity_id"]:
+        return False
+    fold = {v.casefold() for v in a["values"]}
+    s = state.casefold()
+    ok = s in fold if a["op"] == "is" else (s not in UNUSABLE and s not in fold)
+    if ok and a["confirm_entity"]:
+        ok = confirm_state is not None and confirm_state.casefold() in {v.casefold() for v in a["confirm_values"]}
+    return ok
+
+
 def normalize_location(c: dict | None) -> dict:
     """A clean copy of one user's location settings."""
     c = c or {}
@@ -211,17 +251,23 @@ def normalize_location(c: dict | None) -> dict:
         if isinstance(d, dict) and d.get("id") and str(d["id"]) not in seen:
             seen.add(str(d["id"]))
             devices.append(normalize_device(d))
+    activities, seen_a = [], set()
+    for a in c.get("activities") or []:
+        if isinstance(a, dict) and a.get("id") and str(a["id"]) not in seen_a:
+            seen_a.add(str(a["id"]))
+            activities.append(normalize_activity(a))
     entity = c.get("entity_id")
     return {"mode": mode, "entity_id": entity.strip() if isinstance(entity, str) and "." in entity else None,
             "devices": devices, "stable_seconds": stable, "ignore_charging": bool(c.get("ignore_charging", False)),
-            "use_usual_rooms": bool(c.get("use_usual_rooms", True))}
+            "use_usual_rooms": bool(c.get("use_usual_rooms", True)),
+            "activities": activities}
 
 
 def watched_entities(c: dict) -> set[str]:
     """Every entity whose changes matter for this user's location."""
+    out: set[str] = {e for a in c.get("activities", []) for e in (a["entity_id"], a["confirm_entity"]) if e}
     if c["mode"] == MODE_ENTITY:
-        return {c["entity_id"]} if c["entity_id"] else set()
-    out: set[str] = set()
+        return out | ({c["entity_id"]} if c["entity_id"] else set())
     if c["mode"] == MODE_CALCULATED:
         for d in c["devices"]:
             out.update(d["trackers"])

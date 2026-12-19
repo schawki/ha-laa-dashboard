@@ -223,3 +223,30 @@ async def test_start_up_uses_history(hass, house, hass_admin_user):
         await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}})
     loc = await _location(hass, hass_admin_user)
     assert loc["area_id"] == kitchen and loc["source"] == "Phone"
+
+
+async def test_activity_wins_while_it_lasts(hass, house, hass_admin_user):
+    """Playing on the console of the kitchen: in the kitchen, whatever the phone says; when the game ends, back to the devices."""
+    reg = er.async_get(hass)
+    console = reg.async_get_or_create("sensor", "test", "now_playing", suggested_object_id="now_playing")
+    reg.async_update_entity(console.entity_id, area_id=house["kitchen"])
+    hass.states.async_set(console.entity_id, "unknown")
+    hass.states.async_set("sensor.watch_area", "unknown", {"area_id": None})
+    calc = {**CALC, "activities": [{"id": "game", "name": "Playing", "entity_id": console.entity_id, "op": "is_not", "values": []}]}
+    await setup_entry(hass, {"locations": {hass_admin_user.id: calc}})
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]               # the phone, in the office
+    hass.states.async_set(console.entity_id, "Some game")
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == house["kitchen"] and loc["source"] == "Playing" and loc["activity"] is True
+    hass.states.async_set(console.entity_id, "unknown")
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] == house["office"] and loc["activity"] is False
+
+
+async def test_activity_with_a_chosen_room_and_no_device(hass, house, hass_admin_user):
+    hass.states.async_set("sensor.lone_game", "Chess")                                         # no registry entry, no room of its own
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "activities": [
+        {"id": "a", "entity_id": "sensor.lone_game", "op": "is", "values": ["Chess"], "area_id": house["kitchen"]}]}}})
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]

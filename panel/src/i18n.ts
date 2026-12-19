@@ -28,6 +28,10 @@ const en = {
   activeHere: "On here", alsoHere: "Also in this room", stillOn: "Still on at home", nothingOn: "Nothing is on.", nothingHere: "Nothing to show in this room.",
   allOff: "Turn all off", locUnknown: "Your location is not known.", youAreIn: "You are in", youAreHome: "You are at home", youAreAway: "You are away",
   noAccess: "Nothing to show for your account.", isOn: "on", chooseUser: "Choose a person", entityNone: "Choose an entity",
+  activities: "Activities", activitiesHint: "While an activity is going on, the person is in its room, whatever the devices say (playing on the console of the living room, for example). When it ends, the devices count again.",
+  addActivity: "Add an activity", activityName: "Name", activityEntity: "Entity", opIs: "is one of", opIsNot: "is none of (and known)",
+  activityValues: "Values, separated by commas", activityRoom: "Room", entityRoom: "The entity's room", confirmEntity: "Confirmation (optional)",
+  confirmValues: "Confirmation values", entityPick: "Type or choose an entity", activityNoRoom: "This entity has no room: choose one.",
   otherAccounts: "Accounts without a person",
   otherAccountsHint: "Accounts that no person is linked to: usually services and devices (MQTT, panels, bridges). Link a person to an account in Settings > People to list it above.",
 };
@@ -59,6 +63,10 @@ const fr: typeof en = {
   activeHere: "Allumé ici", alsoHere: "Aussi dans cette pièce", stillOn: "Encore allumé à la maison", nothingOn: "Rien n'est allumé.", nothingHere: "Rien à afficher dans cette pièce.",
   allOff: "Tout éteindre", locUnknown: "Votre position n'est pas connue.", youAreIn: "Vous êtes dans", youAreHome: "Vous êtes à la maison", youAreAway: "Vous êtes absent",
   noAccess: "Rien à afficher pour votre compte.", isOn: "allumé(s)", chooseUser: "Choisir une personne", entityNone: "Choisir une entité",
+  activities: "Activités", activitiesHint: "Pendant une activité, la personne est dans sa pièce, quoi que disent les appareils (jouer sur la console du salon, par exemple). Quand elle s'arrête, les appareils comptent de nouveau.",
+  addActivity: "Ajouter une activité", activityName: "Nom", activityEntity: "Entité", opIs: "est l'une de", opIsNot: "n'est aucune de (et est connue)",
+  activityValues: "Valeurs, séparées par des virgules", activityRoom: "Pièce", entityRoom: "La pièce de l'entité", confirmEntity: "Confirmation (facultative)",
+  confirmValues: "Valeurs de confirmation", entityPick: "Tapez ou choisissez une entité", activityNoRoom: "Cette entité n'a pas de pièce : choisissez-en une.",
   otherAccounts: "Comptes sans personne",
   otherAccountsHint: "Comptes auxquels aucune personne n'est liée : en général des services et des appareils (MQTT, écrans, passerelles). Liez une personne à un compte dans Paramètres > Personnes pour le voir plus haut.",
 };

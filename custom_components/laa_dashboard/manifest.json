@@ -18,5 +18,5 @@
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/schawki/ha-laa-dashboard/issues",
-  "version": "0.2.2"
+  "version": "0.2.3"
 }

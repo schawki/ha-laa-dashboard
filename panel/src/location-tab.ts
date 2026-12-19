@@ -1,11 +1,11 @@
 // Administrators' panel, "Location" tab: how each person is located (guided), their live location, and a preview of their "Now" section.
 import { LitElement, html, css, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { Device, Location, LocationCatalog, LocationSettings, Now, Pick } from "./types";
+import type { Activity, Device, Location, LocationCatalog, LocationSettings, Now, Pick } from "./types";
 import { t, type Key } from "./i18n";
 import { isActive } from "./now-card";
 
-const EMPTY: LocationSettings = { mode: "none", entity_id: null, devices: [], stable_seconds: 10, ignore_charging: false, use_usual_rooms: true };
+const EMPTY: LocationSettings = { mode: "none", entity_id: null, devices: [], stable_seconds: 10, ignore_charging: false, use_usual_rooms: true, activities: [] };
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 export class LaaLocationTab extends LitElement {
@@ -33,7 +33,33 @@ export class LaaLocationTab extends LitElement {
     this.unsubLive = this.unsubPreview = undefined;
   }
 
-  private settings(user: string): LocationSettings { return this.locations[user] ?? EMPTY; }
+  private settings(user: string): LocationSettings { return { ...EMPTY, ...(this.locations[user] ?? {}) }; }
+  private setActivity(user: string, id: string, patch: Partial<Activity>) {
+    this.set(user, { activities: this.settings(user).activities.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
+  }
+  private csv(v: string) { return v.split(",").map((x) => x.trim()).filter(Boolean); }
+
+  private activity(user: string, a: Activity) {
+    const T = this.tr, s = this.settings(user);
+    const input = (e: Event) => (e.target as HTMLInputElement).value;
+    return html`<div class="device">
+      <div class="row"><label>${T("activityName")} <input type="text" .value=${a.name} @input=${(e: Event) => this.setActivity(user, a.id, { name: input(e) })} /></label>
+        <button class="plain" @click=${() => this.set(user, { activities: s.activities.filter((x) => x.id !== a.id) })}>${T("remove")}</button></div>
+      <div class="row"><label>${T("activityEntity")} <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${a.entity_id ?? ""}
+          @change=${(e: Event) => this.setActivity(user, a.id, { entity_id: input(e).trim() || null })} /></label>
+        <span class="hint">${a.entity_id ? this.hass.states[a.entity_id]?.state ?? "" : ""}</span></div>
+      <div class="row"><select @change=${(e: Event) => this.setActivity(user, a.id, { op: (e.target as HTMLSelectElement).value as Activity["op"] })}>
+          <option value="is" ?selected=${a.op === "is"}>${T("opIs")}</option><option value="is_not" ?selected=${a.op === "is_not"}>${T("opIsNot")}</option></select>
+        <input type="text" placeholder=${T("activityValues")} .value=${a.values.join(", ")} @change=${(e: Event) => this.setActivity(user, a.id, { values: this.csv(input(e)) })} /></div>
+      <div class="row"><label>${T("activityRoom")} <select @change=${(e: Event) => this.setActivity(user, a.id, { area_id: (e.target as HTMLSelectElement).value || null })}>
+          <option value="" ?selected=${!a.area_id}>${T("entityRoom")}</option>
+          ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === a.area_id}>${r.name}</option>`)}</select></label></div>
+      <div class="row"><label>${T("confirmEntity")} <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${a.confirm_entity ?? ""}
+          @change=${(e: Event) => this.setActivity(user, a.id, { confirm_entity: input(e).trim() || null })} /></label>
+        ${a.confirm_entity ? html`<input type="text" placeholder=${T("confirmValues")} .value=${a.confirm_values.join(", ")}
+          @change=${(e: Event) => this.setActivity(user, a.id, { confirm_values: this.csv(input(e)) })} />` : nothing}</div>
+    </div>`;
+  }
   private set(user: string, patch: Partial<LocationSettings>) {
     this.locations = { ...this.locations, [user]: { ...this.settings(user), ...patch } };
     this.dispatchEvent(new CustomEvent("locations-changed", { detail: this.locations }));
@@ -105,6 +131,10 @@ export class LaaLocationTab extends LitElement {
         <div class="row"><label><input type="checkbox" .checked=${s.ignore_charging} @change=${(e: Event) => this.set(u.id, { ignore_charging: (e.target as HTMLInputElement).checked })} /> ${T("ignoreCharging")}</label></div>` : nothing}
       ${s.mode === "entity" ? html`<div class="row"><label>${this.select(c.entity_sources, s.entity_id, (v) => this.set(u.id, { entity_id: v }), T("entityNone"))}</label>
         <span class="hint">${T("entityHint")}</span></div>` : nothing}
+      <h3>${T("activities")}</h3><p class="hint">${T("activitiesHint")}</p>
+      ${s.activities.map((a) => this.activity(u.id, a))}
+      <button class="plain" @click=${() => this.set(u.id, { activities: [...s.activities, { id: uid(), name: "", entity_id: null, op: "is_not", values: [],
+        area_id: null, confirm_entity: null, confirm_values: [] }] })}>+ ${T("addActivity")}</button>
       ${c.home_structure ? html`<div class="row"><label><input type="checkbox" .checked=${s.use_usual_rooms} @change=${(e: Event) => this.set(u.id, { use_usual_rooms: (e.target as HTMLInputElement).checked })} /> ${T("useUsual")}</label></div>` : nothing}
     </div>`;
   }
@@ -137,7 +167,8 @@ export class LaaLocationTab extends LitElement {
     if (!this.cat) return nothing;
     const T = this.tr;
     const people = this.cat.users.filter((u) => u.person), others = this.cat.users.filter((u) => !u.person);
-    return html`<p class="hint">${T("locIntro")}</p><p class="hint">${this.cat.home_structure ? T("hsOn") : T("hsOff")}</p>
+    return html`<datalist id="laa-entities">${this.cat.entities.map((e) => html`<option value=${e.entity_id}>${e.name}</option>`)}</datalist>
+      <p class="hint">${T("locIntro")}</p><p class="hint">${this.cat.home_structure ? T("hsOn") : T("hsOff")}</p>
       ${people.map((u) => this.user(u))}
       ${others.length ? html`<details ?open=${others.some((u) => this.settings(u.id).mode !== "none")}>
         <summary>${T("otherAccounts")} (${others.length})</summary><p class="hint">${T("otherAccountsHint")}</p>

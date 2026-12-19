@@ -11,7 +11,7 @@ from typing import Any
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
@@ -181,10 +181,39 @@ class LocationManager:
         s = self.hass.states.get(d["charging_entity"])
         return loc.is_charging(s.state if s else None)
 
+    def entity_area(self, entity_id: str) -> str | None:
+        """The room of an entity: its own, else its device's."""
+        e = er.async_get(self.hass).async_get(entity_id)
+        if e is None:
+            return None
+        if e.area_id:
+            return e.area_id
+        device = dr.async_get(self.hass).async_get(e.device_id) if e.device_id else None
+        return device.area_id if device else None
+
+    def _activity(self, c: dict) -> tuple[dict, str, float] | None:
+        """The activity going on (the one that started last when several are), with its room and start time."""
+        best = None
+        for a in c.get("activities", []):
+            s = self.hass.states.get(a["entity_id"]) if a["entity_id"] else None
+            cs = self.hass.states.get(a["confirm_entity"]) if a["confirm_entity"] else None
+            if s is None or not loc.activity_active(a, s.state, cs.state if cs else None):
+                continue
+            area = a["area_id"] or self.entity_area(a["entity_id"])
+            if area is None or area not in {x["id"] for x in self.areas}:
+                continue                                  # an activity with no room cannot place anyone
+            if best is None or s.last_changed.timestamp() > best[2]:
+                best = (a, area, s.last_changed.timestamp())
+        return best
+
     def _compute(self, uid: str) -> dict:
         c = self.settings.get(uid) or loc.normalize_location(None)
         source, since, mode = None, None, c["mode"]
-        if mode == loc.MODE_CALCULATED and uid in self._trackers:
+        activity = self._activity(c)
+        if activity is not None:
+            a, area, ts = activity
+            value, since, source = loc.Value(loc.HOME, area_id=area), ts, a["name"] or a["entity_id"]
+        elif mode == loc.MODE_CALCULATED and uid in self._trackers:
             value, did, ts = self._trackers[uid].result()
             source = next((d["name"] or d["id"] for d in c["devices"] if d["id"] == did), None)
             since = ts or None
@@ -203,7 +232,7 @@ class LocationManager:
             value, assumed = loc.with_usual_room(value, usual)
         return {"state": value.state, "area_id": value.area_id, "area_name": self.area_name(value.area_id), "zone": value.zone,
                 "since": dt_util.utc_from_timestamp(since).isoformat() if since else None, "source": source, "assumed_room": assumed,
-                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None}
+                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": activity is not None}
 
     # ----- events -----
     def _publish(self, uid: str) -> None:

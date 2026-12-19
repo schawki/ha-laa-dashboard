@@ -134,3 +134,31 @@ def test_replay_keeps_a_room_still_waiting():
     t = loc.UserTracker(["phone"], stable_seconds=5)
     loc.replay(t, {"phone": (H(loc.HOME, area_id="office"), 0)}, [(100, "phone", H(loc.HOME, area_id="kitchen"))], now=102)
     assert t.result()[0] == H(loc.HOME, area_id="office") and t.devices["phone"].pending == H(loc.HOME, area_id="kitchen")
+
+
+def test_activity_conditions():
+    a = loc.normalize_activity({"id": "a", "name": "Playing", "entity_id": "sensor.now_playing", "op": "is_not", "values": "idle, none"})
+    assert loc.activity_active(a, "Some game", None)
+    assert not loc.activity_active(a, "unknown", None) and not loc.activity_active(a, "unavailable", None)   # never an activity
+    assert not loc.activity_active(a, "Idle", None)
+    b = loc.normalize_activity({"id": "b", "entity_id": "media_player.console", "op": "is", "values": ["playing"],
+                                "confirm_entity": "media_player.tv", "confirm_values": "on, playing"})
+    assert loc.activity_active(b, "playing", "on")
+    assert not loc.activity_active(b, "playing", "off") and not loc.activity_active(b, "playing", None)
+    assert not loc.activity_active(b, "paused", "on")
+
+
+def test_activities_are_watched():
+    c = loc.normalize_location({"mode": "none", "activities": [
+        {"id": "a", "entity_id": "sensor.now_playing", "confirm_entity": "media_player.tv"}, {"id": "a"}, {"name": "no id"}]})
+    assert len(c["activities"]) == 1
+    assert loc.watched_entities(c) == {"sensor.now_playing", "media_player.tv"}
+
+
+def test_room_from_another_device_when_the_last_mover_has_none():
+    t = loc.UserTracker(["phone", "watch"], stable_seconds=5)
+    t.start("phone", H(loc.HOME, area_id="office"), 10)
+    t.start("watch", H(loc.HOME), 20)                                      # at home, its room not seen
+    assert t.result()[:2] == (H(loc.HOME, area_id="office"), "phone")
+    t.observe("watch", H(loc.AWAY), 30)                                    # leaving still wins
+    assert t.result()[:2] == (H(loc.AWAY), "watch")

@@ -15,7 +15,7 @@ NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": 
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
-        "home_structure": True, "users": [{"id": "u1", "name": "Adam", "person": "person.adam", "proposal": {"mode": "calculated", "entity_id": None,
+        "home_structure": True, "entities": [{"entity_id": "sensor.ban_now_playing", "name": "Now playing"}], "users": [{"id": "u1", "name": "Adam", "person": "person.adam", "proposal": {"mode": "calculated", "entity_id": None,
         "devices": [{"id": "d1", "name": "Phone", "room_entity": "sensor.phone_area", "trackers": [], "charging_entity": None}], "stable_seconds": 10,
         "ignore_charging": False, "use_usual_rooms": True}},
         {"id": "svc", "name": "Mosquitto", "person": None, "proposal": {"mode": "none", "entity_id": None, "devices": [], "stable_seconds": 10,
@@ -98,6 +98,16 @@ def main():
         pg2.wait_for_timeout(200)
         saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("save sends the locations", saved["locations"]["u1"]["devices"][0]["room_entity"] == "sensor.phone_area")
+        pg2.locator("laa-location-tab >> text=+ Add an activity").first.click()
+        ent = pg2.locator("laa-location-tab input[list=laa-entities]").first
+        ent.fill("sensor.ban_now_playing"); ent.dispatch_event("change")
+        pg2.locator("laa-location-tab select:has(option[value=is_not])").first.select_option("is_not")
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click()
+        pg2.wait_for_timeout(200)
+        saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        act = saved["locations"]["u1"]["activities"]
+        check("an activity is added and saved", len(act) == 1 and act[0]["entity_id"] == "sensor.ban_now_playing" and act[0]["op"] == "is_not")
+        check("the entity picker lists the entities", pg2.locator("laa-location-tab datalist#laa-entities option").count() == 1)
         sels = pg2.locator("laa-location-tab select")
         sels.nth(sels.count() - 2).select_option("u1")
         sels.nth(sels.count() - 1).select_option("__away__")
