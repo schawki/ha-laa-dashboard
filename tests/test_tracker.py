@@ -1,0 +1,177 @@
+"""The location in a running Home Assistant: settings saved from the panel, live updates, Home Structure optional, permissions."""
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from homeassistant.core import SupportsResponse
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.laa_dashboard.const import DOMAIN
+
+
+async def setup_entry(hass, options=None):
+    assert await async_setup_component(hass, "http", {})
+    assert await async_setup_component(hass, "websocket_api", {})
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options=options or {})
+    entry.add_to_hass(hass)
+    with patch("homeassistant.components.frontend.add_extra_js_url"), patch("homeassistant.components.panel_custom.async_register_panel"):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return entry
+
+
+@pytest.fixture
+async def house(hass, hass_admin_user):
+    areas = ar.async_get(hass)
+    office, kitchen = areas.async_create("Office"), areas.async_create("Kitchen")
+    reg = er.async_get(hass)
+    for eid, area in (("light.office", office.id), ("light.kitchen", kitchen.id)):
+        e = reg.async_get_or_create("light", "test", eid, suggested_object_id=eid.split(".")[1])
+        reg.async_update_entity(e.entity_id, area_id=area)
+        hass.states.async_set(e.entity_id, "on")
+    hass.states.async_set("sensor.phone_area", office.name, {"area_id": office.id})
+    hass.states.async_set("device_tracker.phone_icloud", "home")
+    hass.states.async_set("device_tracker.watch_icloud", "home")
+    hass.states.async_set("sensor.watch_area", office.name, {"area_id": office.id})
+    hass.states.async_set("person.admin", "home", {"user_id": hass_admin_user.id, "device_trackers": ["device_tracker.phone_icloud"]})
+    return {"office": office.id, "kitchen": kitchen.id}
+
+
+CALC = {"mode": "calculated", "stable_seconds": 5, "devices": [
+    {"id": "phone", "name": "Phone", "room_entity": "sensor.phone_area", "trackers": ["device_tracker.phone_icloud"]},
+    {"id": "watch", "name": "Watch", "room_entity": "sensor.watch_area", "trackers": ["device_tracker.watch_icloud"]}]}
+
+
+async def call(client, **msg):
+    client._n = getattr(client, "_n", 0) + 1
+    await client.send_json({"id": client._n, **msg})
+    return await client.receive_json()
+
+
+async def next_event(client):
+    msg = await client.receive_json()
+    assert msg["type"] == "event", msg
+    return msg["event"]
+
+
+async def test_last_mover_stability_and_leaving(hass, hass_ws_client, house, hass_admin_user):
+    await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}})
+    c = await hass_ws_client(hass)
+    r = await call(c, type="laa_dashboard/subscribe_now")
+    assert r["success"]
+    ev = await next_event(c)
+    assert ev["location"]["state"] == "home" and ev["room"] == {"id": house["office"], "name": "Office"}
+    assert {e["entity_id"] for e in ev["entities"]} == {"light.office", "light.kitchen"}      # administrator: everything
+
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": house["kitchen"]})
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]          # not yet: 5 s of stability
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=6))
+    await hass.async_block_till_done()
+    ev = await next_event(c)
+    assert ev["room"]["id"] == house["kitchen"] and ev["location"]["source"] == "Watch"
+
+    hass.states.async_set("device_tracker.watch_icloud", "Gym")                            # leaves with the watch, phone stays home
+    await hass.async_block_till_done()
+    ev = await next_event(c)
+    assert ev["location"]["state"] == "away" and ev["location"]["zone"] == "Gym" and ev["room"] is None
+
+
+async def _location(hass, user):
+    return hass.data[DOMAIN]["manager"].get(user.id)
+
+
+async def test_entity_mode_and_person_fallback(hass, house, hass_admin_user):
+    hass.states.async_set("input_text.where_is_admin", "Kitchen")
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "entity", "entity_id": "input_text.where_is_admin"}}})
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]
+    hass.states.async_set("input_text.where_is_admin", "unknown")
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["state"] == "home" and loc["area_id"] is None and loc["source"] == "person.admin"   # the person still knows home/away
+
+
+async def test_home_structure_usual_room(hass, house, hass_admin_user):
+    async def occupants(call):
+        return {"rooms": {house["office"]: [hass_admin_user.id]}, "users": [{"id": hass_admin_user.id, "area_ids": [house["office"]]}]}
+    hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
+    await setup_entry(hass)
+    loc = await _location(hass, hass_admin_user)                                              # nothing set up: the person says home
+    assert loc["state"] == "home" and loc["area_id"] == house["office"] and loc["assumed_room"] and loc["home_structure"]
+
+
+async def test_without_home_structure(hass, house, hass_admin_user):
+    await setup_entry(hass)
+    loc = await _location(hass, hass_admin_user)
+    assert loc["area_id"] is None and loc["home_structure"] is False
+
+
+async def test_save_locations_and_state(hass, hass_ws_client, house, hass_admin_user):
+    await setup_entry(hass)
+    c = await hass_ws_client(hass)
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], locations={hass_admin_user.id: CALC, "nobody": {"mode": "none"}})
+    assert r["success"] and list(r["result"]["locations"]) == [hass_admin_user.id]
+    await hass.async_block_till_done()
+    r = await call(c, type="laa_dashboard/locations_state")
+    assert r["success"]
+    ev = await next_event(c)
+    assert ev[hass_admin_user.id]["area_id"] == house["office"] and ev[hass_admin_user.id]["mode"] == "calculated"
+
+
+async def test_simulation_for_admins_only(hass, hass_ws_client, house, hass_read_only_user):
+    await setup_entry(hass, {"profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id], "rooms_mode": "selected",
+                                           "rooms": [house["kitchen"]]}]})
+    admin = await hass_ws_client(hass)
+    r = await call(admin, type="laa_dashboard/subscribe_now", as_profile="kid", simulate={"state": "home", "area_id": house["kitchen"]})
+    assert r["success"]
+    ev = await next_event(admin)
+    assert ev["location"]["simulated"] and ev["room"]["name"] == "Kitchen" and [e["entity_id"] for e in ev["entities"]] == ["light.kitchen"]
+
+    token = await hass.auth.async_create_refresh_token(hass_read_only_user, "http://example.com")
+    kid = await hass_ws_client(hass, hass.auth.async_create_access_token(token))
+    assert (await call(kid, type="laa_dashboard/subscribe_now", simulate={"state": "away"}))["success"] is False
+    assert (await call(kid, type="laa_dashboard/subscribe_now", as_user="x"))["success"] is False
+    assert (await call(kid, type="laa_dashboard/location_catalog"))["success"] is False
+    r = await call(kid, type="laa_dashboard/subscribe_now")
+    ev = await next_event(kid)
+    assert [e["entity_id"] for e in ev["entities"]] == ["light.kitchen"]                     # only what the profile allows
+
+
+async def test_guided_proposal_from_the_person(hass, hass_ws_client, hass_admin_user):
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    devices, reg = dr.async_get(hass), er.async_get(hass)
+    phone = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "phone")}, name="My phone")
+    area_sensor = reg.async_get_or_create("sensor", "bermuda", "phone_area", device_id=phone.id, suggested_object_id="phone_area")
+    ble = reg.async_get_or_create("device_tracker", "bermuda", "phone_ble", device_id=phone.id, suggested_object_id="phone_ble")
+    app = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "app")}, name="Companion")
+    app_tracker = reg.async_get_or_create("device_tracker", "mobile_app", "app", device_id=app.id, suggested_object_id="app")
+    watch_battery = reg.async_get_or_create("sensor", "mobile_app", "app_watch_battery_state", device_id=app.id, suggested_object_id="a_watch_battery_state")
+    battery = reg.async_get_or_create("sensor", "mobile_app", "app_battery_state", device_id=app.id, suggested_object_id="app_battery_state")
+    mac_entry = MockConfigEntry(domain="mobile_app", data={"os_name": "macOS"})
+    mac_entry.add_to_hass(hass)
+    mac = devices.async_get_or_create(config_entry_id=mac_entry.entry_id, identifiers={("mobile_app", "mac")}, name="Desk Mac")
+    mac_tracker = reg.async_get_or_create("device_tracker", "mobile_app", "mac", device_id=mac.id, config_entry=mac_entry, suggested_object_id="mac")
+    hass.states.async_set(mac_tracker.entity_id, "not_home")
+    hass.states.async_set(watch_battery.entity_id, "Full")
+    hass.states.async_set(area_sensor.entity_id, "Office", {"area_id": "office"})
+    hass.states.async_set(ble.entity_id, "home")
+    hass.states.async_set(app_tracker.entity_id, "home")
+    hass.states.async_set(battery.entity_id, "Charging")
+    trackers = [ble.entity_id, app_tracker.entity_id, mac_tracker.entity_id]
+    hass.states.async_set("person.admin", "home", {"user_id": hass_admin_user.id, "device_trackers": trackers})
+    await setup_entry(hass)
+    c = await hass_ws_client(hass)
+    r = await call(c, type="laa_dashboard/location_catalog")
+    assert r["success"]
+    me = next(u for u in r["result"]["users"] if u["id"] == hass_admin_user.id)
+    prop = me["proposal"]
+    assert me["person"] == "person.admin" and prop["mode"] == "calculated"
+    assert prop["devices"][0] | {"id": "x"} == {"id": "x", "name": "My phone", "room_entity": area_sensor.entity_id, "trackers": [], "charging_entity": None}
+    assert prop["devices"][1]["trackers"] == [app_tracker.entity_id] and prop["devices"][1]["charging_entity"] == battery.entity_id
+    assert len(prop["devices"]) == 2                                                          # the desktop computer is not proposed
+    assert [s["entity_id"] for s in r["result"]["room_sources"]] == [area_sensor.entity_id]
+    assert r["result"]["home_structure"] is False

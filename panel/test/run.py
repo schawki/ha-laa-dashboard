@@ -6,10 +6,27 @@ ROOT = pathlib.Path(__file__).resolve().parents[2] / "custom_components/laa_dash
 VIEW = {"profile": {"id": "p", "name": "Kid"}, "other": {"light": [{"entity_id": "light.x", "name": "X"}]},
         "floors": [{"id": "ground", "name": "Ground", "rooms": [{"id": "salon", "name": "Salon", "entities": {"light": [{"entity_id": "light.a", "name": "A"}]}}]}]}
 CFG = {"profiles": [{"id": "p", "name": "Kid", "user_ids": [], "rooms_mode": "all", "rooms": [], "domains_mode": "all", "domains": [], "deny_domains": ["camera"], "deny_entities": [], "allow_entities": []}],
-       "default_profile_id": None, "redirect_non_admins": False, "dashboard_path": "maison"}
+       "default_profile_id": None, "redirect_non_admins": False, "dashboard_path": "maison", "locations": {}}
+LOC = {"state": "home", "area_id": "salon", "area_name": "Salon", "zone": None, "since": "2026-12-19T10:00:00+00:00", "source": "Watch", "assumed_room": False,
+       "mode": "calculated", "usual_area_ids": [], "home_structure": True}
+NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": {"salon": "Salon", "bureau": "Bureau"},
+            "entities": [{"entity_id": f"light.l{i}", "domain": "light", "area_id": "salon"} for i in range(3)]
+                        + [{"entity_id": "switch.plug", "domain": "switch", "area_id": "salon"}, {"entity_id": "light.desk", "domain": "light", "area_id": "bureau"}]}
+NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
+LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
+        "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
+        "home_structure": True, "users": [{"id": "u1", "name": "Adam", "person": "person.adam", "proposal": {"mode": "calculated", "entity_id": None,
+        "devices": [{"id": "d1", "name": "Phone", "room_entity": "sensor.phone_area", "trackers": [], "charging_entity": None}], "stable_seconds": 10,
+        "ignore_charging": False, "use_usual_rooms": True}}]}
+STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
+          "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
+          "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
 CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None}], "domains": ["camera", "light"], "entities": []}
 
-HASS = """window.calls=[]; const R=%s; window.hass={language:'en',connection:{},callWS:async(m)=>{window.calls.push(m);
+HASS = """window.calls=[]; window.subs=[]; const R=%s; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
+ window.hass={language:'en',states:R.states,localize:()=>'',callService:async(...a)=>window.calls.push({service:a}),
+ connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); return ()=>{};}},
+ callWS:async(m)=>{window.calls.push(m); if(m.type==='laa_dashboard/location_catalog')return R.lcat;
  if(m.type==='laa_dashboard/view')return R.view; if(m.type==='laa_dashboard/me')return R.me; if(m.type==='laa_dashboard/get_config')return R.cfg;
  if(m.type==='laa_dashboard/catalog')return R.cat; if(m.type==='laa_dashboard/save_config')return m; if(m.type==='lovelace/dashboards/list')return []; return {};}};"""
 
@@ -22,7 +39,8 @@ def main():
     with sync_playwright() as p:
         b = p.chromium.launch(); pg = b.new_page()
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
-        data = json.dumps({"view": VIEW, "me": {"redirect": True, "dashboard_path": "maison", "is_admin": False}, "cfg": CFG, "cat": CAT})
+        data = json.dumps({"view": VIEW, "me": {"redirect": True, "dashboard_path": "maison", "is_admin": False}, "cfg": CFG, "cat": CAT,
+                           "now": NOW_HOME, "lcat": LCAT, "states": STATES})
         # strategy + redirect
         pg.route("http://t/", lambda r: r.fulfill(content_type="text/html", body="<home-assistant></home-assistant>"))
         pg.route("http://t/maison", lambda r: r.fulfill(content_type="text/html", body="x"))
@@ -32,22 +50,56 @@ def main():
         pg.wait_for_function("location.pathname==='/maison'", timeout=5000)
         check("non-admin redirected from / to the dashboard once", pg.evaluate("location.pathname") == "/maison")
         cfg = pg.evaluate("customElements.get('ll-strategy-dashboard-laa').generate({}, window.hass)")
-        check("one view per floor plus 'Other'", [v["title"] for v in cfg["views"]] == ["Ground", "Other"])
-        check("tiles for each entity", cfg["views"][0]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
+        check("'Now' first, then one view per floor plus 'Other'", [v["title"] for v in cfg["views"]] == ["Now", "Ground", "Other"])
+        check("the Now view holds the live card", cfg["views"][0]["sections"][0]["cards"][0]["type"] == "custom:laa-now-card")
+        check("tiles for each entity", cfg["views"][1]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
+        # the "Now" card
+        pg.evaluate("()=>{const c=document.createElement('laa-now-card'); c.setConfig({}); c.hass=window.hass; c.id='now'; document.body.appendChild(c);}")
+        pg.wait_for_selector("#now >> text=You are in")
+        check("headline names the room", "Salon" in pg.locator("#now .head").inner_text())
+        check("3 lights on in the room: one line", pg.locator("#now >> text=· 3 on").count() == 1 and pg.locator("#now .tile").count() == 0)
+        shadow = "document.querySelector('#now').shadowRoot.textContent"
+        check("the light in another room is not shown", "light.desk" not in pg.evaluate(shadow) and "Salon" in pg.evaluate(shadow))
+        check("what is off is folded", pg.locator("#now >> text=Also in this room (1)").count() == 1)
+        pg.locator("#now >> text=· 3 on").click()
+        check("opening the line shows the tiles", pg.locator("#now .tile").count() == 3)
+        pg.locator("#now >> text=Turn all off").click()
+        check("turn all off calls the service for the 3 lights", any(c.get("service", [None, None, {}])[2].get("entity_id") == ["light.l0", "light.l1", "light.l2"] for c in pg.evaluate("window.calls") if "service" in c))
+        pg.evaluate("(n)=>window.subs[window.subs.length-1](n)", NOW_AWAY)
+        pg.wait_for_selector("#now >> text=Still on at home")
+        txt = pg.evaluate(shadow)
+        check("away: zone and what is still on, by room", "Gym" in txt and "Bureau" in txt and "Salon" in txt and "3 on" in txt)
         # panel
         pg2 = b.new_page(); pg2.on("pageerror", lambda e: errors.append(str(e)))
         pg2.route("http://t/", lambda r: r.fulfill(content_type="text/html", body="<body></body>")); pg2.goto("http://t/")
         pg2.evaluate(HASS % data); pg2.add_script_tag(content=(ROOT / "laa-dashboard-panel.js").read_text(), type="module")
         pg2.evaluate("()=>{const el=document.createElement('laa-dashboard-panel'); el.hass=window.hass; document.body.appendChild(el);}")
         pg2.wait_for_selector("laa-dashboard-panel >> text=Profiles")
-        check("panel lists the profile", pg2.locator("laa-dashboard-panel >> button.plain.on").inner_text() == "Kid")
+        check("panel lists the profile", pg2.locator("laa-dashboard-panel >> .tabs:not(.main) button.plain.on").inner_text() == "Kid")
         check("camera is hidden by default (checked)", pg2.locator("laa-dashboard-panel >> text=camera").count() >= 1)
         pg2.locator("laa-dashboard-panel >> select").last.select_option("p")
         pg2.wait_for_selector("laa-dashboard-panel >> text=Salon")
         check("preview shows rooms", pg2.locator("laa-dashboard-panel >> text=Salon").count() >= 1)
         pg2.locator("laa-dashboard-panel >> text=Save").click()
         pg2.wait_for_selector("laa-dashboard-panel >> text=Saved")
-        check("save sends the config", any(c["type"] == "laa_dashboard/save_config" for c in pg2.evaluate("window.calls")))
+        check("save sends the config", any(c.get("type") == "laa_dashboard/save_config" for c in pg2.evaluate("window.calls")))
+        # Location tab
+        pg2.locator("laa-dashboard-panel >> text=Location").first.click()
+        pg2.wait_for_selector("laa-location-tab >> text=Adam")
+        check("live location shown", pg2.locator("laa-location-tab >> text=At home · in Salon").count() >= 1)
+        check("Home Structure detected", pg2.locator("laa-location-tab >> text=Home Structure is installed").count() == 1)
+        pg2.locator("laa-location-tab select").first.select_option("calculated")
+        pg2.locator("laa-location-tab >> text=Propose from the person's trackers").click()
+        check("proposal fills a device with its room source", pg2.locator("laa-location-tab .device").count() == 1)
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click()
+        pg2.wait_for_timeout(200)
+        saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("save sends the locations", saved["locations"]["u1"]["devices"][0]["room_entity"] == "sensor.phone_area")
+        sels = pg2.locator("laa-location-tab select")
+        sels.nth(sels.count() - 2).select_option("u1")
+        sels.nth(sels.count() - 1).select_option("__away__")
+        sub = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/subscribe_now"][-1]
+        check("preview subscribes with the user and the simulated location", sub.get("as_user") == "u1" and sub.get("simulate") == {"state": "away"})
         check("no page errors", not errors)
         if errors: print(errors)
         b.close()

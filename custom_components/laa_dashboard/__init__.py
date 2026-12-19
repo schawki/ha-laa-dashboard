@@ -1,8 +1,10 @@
 """LAA Dashboard (Location & Activity Aware Dashboard): a dashboard that adapts to who looks at it.
 
 0.1: profiles that limit what each user sees (rooms, domains, entities; cameras hidden by default), a dashboard strategy, a preview
-("view as") and an optional redirect of non-administrators to the dashboard. The filtering is cosmetic: Home Assistant's own API stays open
-to every logged-in user, so this is not access control."""
+("view as") and an optional redirect of non-administrators to the dashboard.
+0.2: where each user is (room, at home, away), from their devices or from an existing entity, and a live "Now" section.
+
+The filtering is cosmetic: Home Assistant's own API stays open to every logged-in user, so this is not access control."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,10 +12,12 @@ from pathlib import Path
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import websocket_api as ws
-from .const import DOMAIN, GLOBAL_FILE, PANEL_FILE, PANEL_PATH, PANEL_URL
+from .const import DATA_MANAGER, DOMAIN, GLOBAL_FILE, OPT_LOCATIONS, PANEL_FILE, PANEL_PATH, PANEL_URL, SIGNAL_NOW
+from .tracker import LocationManager
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 
@@ -32,10 +36,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await panel_custom.async_register_panel(
             hass, webcomponent_name="laa-dashboard-panel", frontend_url_path=PANEL_PATH, module_url=f"{PANEL_URL}/{PANEL_FILE}?v={_version(PANEL_FILE)}",
             sidebar_title="LAA Dashboard", sidebar_icon="mdi:view-dashboard-variant", require_admin=True, config={}, embed_iframe=False)
+    await _async_start_manager(hass, entry)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 
 
+async def _async_start_manager(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    data = hass.data.setdefault(DOMAIN, {})
+    if (old := data.pop(DATA_MANAGER, None)) is not None:
+        old.async_stop()
+    manager = LocationManager(hass, dict(entry.options.get(OPT_LOCATIONS) or {}))
+    await manager.async_start()
+    manager.add_listener(callback(lambda uid: async_dispatcher_send(hass, SIGNAL_NOW, uid)))
+    data[DATA_MANAGER] = manager
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Profiles or locations saved: follow the new settings, and tell every open dashboard."""
+    await _async_start_manager(hass, entry)
+    async_dispatcher_send(hass, SIGNAL_NOW, None)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if (manager := hass.data.get(DOMAIN, {}).pop(DATA_MANAGER, None)) is not None:
+        manager.async_stop()
     return True
 
 

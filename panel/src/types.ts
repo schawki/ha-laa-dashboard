@@ -2,7 +2,9 @@ export interface Profile {
   id: string; name: string; user_ids: string[]; rooms_mode: "all" | "selected"; rooms: string[]; domains_mode: "all" | "selected"; domains: string[];
   deny_domains: string[]; deny_entities: string[]; allow_entities: string[];
 }
-export interface Config { profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string }
+export interface Config {
+  profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
+}
 export interface Catalog {
   users: { id: string; name: string; is_admin: boolean }[]; floors: { id: string; name: string; level: number | null }[];
   areas: { id: string; name: string; floor_id: string | null }[]; domains: string[]; entities: { entity_id: string; name: string; domain: string }[];
@@ -11,4 +13,23 @@ export interface View {
   profile: { id: string; name: string } | null;
   floors: { id: string; name: string | null; rooms: { id: string; name: string; entities: Record<string, { entity_id: string; name: string }[]> }[] }[];
   other: Record<string, { entity_id: string; name: string }[]>;
+}
+
+// ---- 0.2: location ----
+export interface Device { id: string; name: string; room_entity: string | null; trackers: string[]; charging_entity: string | null }
+export interface LocationSettings {
+  mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; ignore_charging: boolean; use_usual_rooms: boolean;
+}
+export interface Location {
+  state: "home" | "away" | "unknown"; area_id: string | null; area_name: string | null; zone: string | null; since: string | null; source: string | null;
+  assumed_room: boolean; mode: string; usual_area_ids: string[]; home_structure: boolean; simulated?: boolean;
+}
+export interface Now {
+  location: Location | null; room: { id: string; name: string } | null; areas: Record<string, string>;
+  entities: { entity_id: string; domain: string; area_id: string }[];
+}
+export interface Pick { entity_id: string; name: string; device: string | null; platform: string | null }
+export interface LocationCatalog {
+  room_sources: Pick[]; trackers: Pick[]; charging: Pick[]; entity_sources: Pick[]; home_structure: boolean;
+  users: { id: string; name: string; person: string | null; proposal: LocationSettings }[];
 }

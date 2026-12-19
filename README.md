@@ -13,6 +13,17 @@
 - **Optional redirect** of non-administrators to the dashboard when they open Home Assistant (once per browser session).
 - Users without a profile see the default profile, or nothing. Administrators see everything.
 
+## 0.2 — where each person is, and "Now"
+
+- **Location of each person**, set up in the panel's **Location** tab, in one of two ways:
+  - **from the person's devices** (phone, watch, ring…): each device can have a *room source* (an entity giving the room, such as the Bermuda *Area* sensor), *presence trackers* (iCloud3, companion app…) and a *charging entity*. The person is where the device that **moved last** is: a phone forgotten on a desk does not move, the watch that leaves does. A new room is accepted after a few seconds of stability (setting); leaving and coming home count at once. A device's own trackers saying *away* override its room. Optionally, a device on charge is ignored.
+  - **from an existing entity**: an `input_text` or sensor holding a room name, a `person` or a `device_tracker`.
+  - With nothing set, the `person` linked to the user still gives *home* or *away*.
+- **Guided setup**: a proposal built from the trackers already attached to the user's `person` in Home Assistant, with the room source and charging entity found on the same devices. Computers with the companion app are left out. Nothing is guessed from names, and **nothing is created** in Home Assistant (no entity, no helper).
+- **Home Structure is optional.** When it is installed, a person at home in an unknown room who has a single usual room is assumed to be there (marked as such; can be turned off per person).
+- **"Now" view**, first in the dashboard and live: where you are; in a room, what is on there (three or more of one type folded into one line, with *turn all off* for lights, switches and fans) and, folded, the rest of the room; away, what is still on at home, by room. Only what the person's profile allows.
+- **Preview** of anyone's "Now", with a simulated location (a room, or away), in the Location tab.
+
 ## Install
 
 1. HACS → custom repository → this repository (category *Integration*), install, restart.
@@ -23,4 +34,4 @@
 
 `pip install pytest-homeassistant-custom-component && pytest`; `cd panel && npm ci && npm run build` (the bundles in `frontend/` are committed); `python panel/test/run.py` for the browser checks.
 
-Roadmap: 0.2 user location (Bermuda, Frigate, voice satellites) and a live "Now" section · 0.3 situations and media in neighbouring rooms · 0.4 per-user blocks.
+Roadmap: 0.3 neighbouring rooms (what may disturb you), situations such as the night, default views generated from usual rooms and adjacent rooms · 0.4 permanent panels and per-person blocks, "away" content chosen by interest · 0.5 each person edits their own dashboard.

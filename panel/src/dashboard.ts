@@ -1,28 +1,32 @@
-// Loaded for every user. 1) the dashboard strategy `custom:laa-dashboard`; 2) the optional redirect of non-administrators.
+// Loaded for every user. 1) the dashboard strategy `custom:laa-dashboard`; 2) the live "Now" card; 3) the optional redirect of non-administrators.
 import type { View } from "./types";
 import { t } from "./i18n";
+import "./now-card";
 
 const tile = (entity: string) => ({ type: "tile", entity });
 
-export function viewToConfig(v: View, lang?: string, title?: string) {
+export function viewToConfig(v: View, lang?: string, title?: string, asProfile?: string) {
   const section = (name: string, entities: View["other"]) => {
     const cards: unknown[] = [{ type: "heading", heading: name }];
     for (const list of Object.values(entities)) for (const e of list) cards.push(tile(e.entity_id));
     return { type: "grid", cards };
   };
-  const views = v.floors.map((f) => ({
+  const nowView = { title: t(lang, "now"), path: "now", icon: "mdi:map-marker-radius", type: "sections", max_columns: 2,
+    sections: [{ type: "grid", column_span: 2, cards: [{ type: "custom:laa-now-card", ...(asProfile ? { as_profile: asProfile } : {}) }] }] };
+  const views: any[] = v.floors.map((f) => ({
     title: f.name || t(lang, "noFloor"), path: f.id.replace(/[^a-z0-9_]/gi, "") || "floor", type: "sections", max_columns: 4,
     sections: f.rooms.map((r) => section(r.name, r.entities)),
   }));
   if (Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
   if (!views.length) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
+  if (v.profile !== null || v.floors.length || Object.keys(v.other).length) views.unshift(nowView);   // nothing at all to show: no "Now" either
   return { title: title || "Maison", views };
 }
 
 class LaaStrategy extends HTMLElement {
   static async generate(config: { as_profile?: string; title?: string }, hass: any) {
     const v: View = await hass.callWS({ type: "laa_dashboard/view", ...(config.as_profile ? { as_profile: config.as_profile } : {}) });
-    return viewToConfig(v, hass.language, config.title);
+    return viewToConfig(v, hass.language, config.title, config.as_profile);
   }
 }
 if (!customElements.get("ll-strategy-dashboard-laa")) customElements.define("ll-strategy-dashboard-laa", LaaStrategy);

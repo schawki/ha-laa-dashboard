@@ -1,8 +1,9 @@
-// Administrators' panel: profiles, "view as" preview, dashboard creation.
+// Administrators' panel: profiles, "view as" preview, dashboard creation; location of each person (tab of its own).
 import { LitElement, html, css, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
 import type { Catalog, Config, Profile, View } from "./types";
 import { t, type Key } from "./i18n";
+import "./location-tab";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -14,6 +15,7 @@ class LaaPanel extends LitElement {
   @state() private previewAs = "";
   @state() private preview?: View;
   @state() private msg = "";
+  @state() private tab: "profiles" | "location" = "profiles";
   private tr = (k: Key) => t(this.hass?.language, k);
 
   static styles = css`
@@ -25,7 +27,7 @@ class LaaPanel extends LitElement {
     button.plain { background: transparent; color: var(--primary-text-color) } .hint { color: var(--secondary-text-color); font-size: .9em }
     input[type=text], select, textarea { padding: 6px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: inherit }
     textarea { width: 100%; min-height: 56px; box-sizing: border-box } .tabs button { margin-right: 4px } .tabs button.on { outline: 2px solid var(--primary-color) }
-    ul { margin: 4px 0 8px 18px; padding: 0 }
+    ul { margin: 4px 0 8px 18px; padding: 0 } .tabs.main { margin-bottom: 12px }
   `;
 
   async firstUpdated() {
@@ -80,8 +82,17 @@ class LaaPanel extends LitElement {
     if (!this.cfg || !this.cat) return nothing;
     const T = this.tr, p = this.profile, c = this.cat;
     const rooms = [{ id: "__none__", name: T("noRoom") }, ...c.areas.map((a) => ({ id: a.id, name: a.name }))];
+    const tabs = html`<h1>${T("title")}</h1>
+      <div class="tabs main">${(["profiles", "location"] as const).map((k) => html`<button class="plain ${this.tab === k ? "on" : ""}"
+        @click=${() => (this.tab = k)}>${T(k === "profiles" ? "tabProfiles" : "tabLocation")}</button>`)}</div>`;
+    const saveRow = html`<div class="row"><button @click=${this.save}>${T("save")}</button><span class="hint">${this.msg}</span></div>`;
+    if (this.tab === "location") {
+      const areas = [...c.areas].sort((a, b) => a.name.localeCompare(b.name));
+      return html`${tabs}<laa-location-tab .hass=${this.hass} .locations=${this.cfg.locations ?? {}} .areas=${areas}
+        @locations-changed=${(e: CustomEvent) => (this.cfg = { ...this.cfg!, locations: e.detail })}></laa-location-tab>${saveRow}`;
+    }
     return html`
-      <h1>${T("title")}</h1><p class="hint">${T("intro")}</p>
+      ${tabs}<p class="hint">${T("intro")}</p>
       <h2>${T("profiles")}</h2>
       <div class="tabs">${this.cfg.profiles.map((x) => html`<button class="plain ${x.id === this.sel ? "on" : ""}" @click=${() => (this.sel = x.id)}>${x.name}</button>`)}
         <button @click=${this.addProfile}>+ ${T("add")}</button></div>
@@ -112,7 +123,7 @@ class LaaPanel extends LitElement {
         <button class="plain" @click=${this.createDashboard}>${T("createDashboard")}</button></div>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.redirect_non_admins} @change=${(e: Event) => (this.cfg = { ...this.cfg!, redirect_non_admins: (e.target as HTMLInputElement).checked })} /> ${T("redirect")}</label></div>
       <p class="hint">${T("redirectHint")}</p>
-      <div class="row"><button @click=${this.save}>${T("save")}</button><span class="hint">${this.msg}</span></div>
+      ${saveRow}
       <h2>${T("preview")}</h2>
       <select @change=${(e: Event) => this.loadPreview((e.target as HTMLSelectElement).value)}>
         <option value="">${T("previewNone")}</option><option value="__admin__" ?selected=${this.previewAs === "__admin__"}>${T("previewAdmin")}</option>

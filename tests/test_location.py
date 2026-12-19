@@ -1,0 +1,118 @@
+"""The location rules, on plain data."""
+from custom_components.laa_dashboard import location as loc
+from custom_components.laa_dashboard import now as now_mod
+from custom_components.laa_dashboard import rules
+
+AREAS = [{"id": "office", "name": "Office", "aliases": ["Study"]}, {"id": "kitchen", "name": "Kitchen"}, {"id": "bedroom", "name": "Bedroom"}]
+H = loc.Value
+
+
+def test_resolve_area_by_attribute_name_id_alias():
+    assert loc.resolve_area("whatever", {"area_id": "kitchen"}, AREAS) == "kitchen"
+    assert loc.resolve_area("Office", {}, AREAS) == "office"
+    assert loc.resolve_area("office", {}, AREAS) == "office"
+    assert loc.resolve_area("study", {}, AREAS) == "office"
+    assert loc.resolve_area("unknown", {}, AREAS) is None
+    assert loc.resolve_area("unknown", {"area_id": "kitchen"}, AREAS) is None              # a stale attribute on an unknown reading
+    assert loc.resolve_area("Garage", {"area_id": "garage"}, AREAS) is None       # an area that does not exist
+
+
+def test_trackers_and_freshest():
+    assert loc.tracker_value("home") == H(loc.HOME)
+    assert loc.tracker_value("not_home") == H(loc.AWAY)
+    assert loc.tracker_value("Gym") == H(loc.AWAY, zone="Gym")
+    assert loc.tracker_value("unavailable") is None
+    assert loc.freshest_tracker([("home", 10), ("Gym", 20), ("unknown", 30)]) == H(loc.AWAY, zone="Gym")
+    assert loc.freshest_tracker([("unknown", 1)]) is None
+
+
+def test_device_rules():
+    assert loc.device_value("office", H(loc.AWAY, zone="Gym")) == H(loc.AWAY, zone="Gym")     # its own trackers say away: away
+    assert loc.device_value("office", H(loc.HOME)) == H(loc.HOME, area_id="office")
+    assert loc.device_value(None, H(loc.HOME)) == H(loc.HOME)
+    assert loc.device_value("office", None) == H(loc.HOME, area_id="office")
+    assert loc.device_value(None, None) == loc.UNKNOWN_VALUE
+
+
+def test_entity_mode():
+    assert loc.entity_value("Kitchen", {}, AREAS) == H(loc.HOME, area_id="kitchen")         # an input_text holding a room name
+    assert loc.entity_value("home", {}, AREAS) == H(loc.HOME)
+    assert loc.entity_value("Gym", {}, AREAS) == H(loc.AWAY, zone="Gym")
+    assert loc.entity_value("unavailable", {}, AREAS) == loc.UNKNOWN_VALUE
+
+
+def test_room_change_waits_for_stability_and_ignores_flicker():
+    t = loc.UserTracker(["phone"], stable_seconds=10)
+    t.start("phone", H(loc.HOME, area_id="office"), 0)
+    assert t.observe("phone", H(loc.HOME, area_id="kitchen"), 100) == 110
+    assert t.observe("phone", H(loc.HOME, area_id="office"), 105) is None      # back before 10 s: nothing happened
+    assert not t.due(200) and t.result()[0] == H(loc.HOME, area_id="office")
+    t.observe("phone", H(loc.HOME, area_id="kitchen"), 300)
+    assert not t.due(305)
+    assert t.due(310) and t.result() == (H(loc.HOME, area_id="kitchen"), "phone", 310)
+
+
+def test_leaving_and_losing_the_room():
+    t = loc.UserTracker(["phone"], stable_seconds=10)
+    t.start("phone", H(loc.HOME, area_id="office"), 0)
+    assert t.observe("phone", H(loc.HOME), 50) is None                         # room lost, still home: last room kept
+    assert t.result()[0] == H(loc.HOME, area_id="office")
+    assert t.observe("phone", loc.UNKNOWN_VALUE, 60) is None                   # no news is not a move
+    assert t.result()[0] == H(loc.HOME, area_id="office")
+    t.observe("phone", H(loc.AWAY, zone="Gym"), 70)                            # leaving: at once
+    assert t.result() == (H(loc.AWAY, zone="Gym"), "phone", 70)
+    t.observe("phone", H(loc.HOME, area_id="kitchen"), 80)                     # coming back into a room: at once
+    assert t.result()[0] == H(loc.HOME, area_id="kitchen")
+
+
+def test_last_mover_wins_forgotten_phone():
+    t = loc.UserTracker(["phone", "watch"], stable_seconds=5)
+    t.start("phone", H(loc.HOME, area_id="office"), 0)
+    t.start("watch", H(loc.HOME, area_id="office"), 0)
+    t.observe("watch", H(loc.HOME, area_id="kitchen"), 100)
+    t.due(105)
+    assert t.result()[:2] == (H(loc.HOME, area_id="kitchen"), "watch")          # the phone stayed on the desk
+    t.observe("watch", H(loc.AWAY), 200)                                       # leaves with the watch
+    assert t.result()[:2] == (H(loc.AWAY), "watch")
+
+
+def test_charging_device_ignored_unless_alone():
+    t = loc.UserTracker(["phone", "watch"], stable_seconds=0)
+    t.start("phone", H(loc.HOME, area_id="bedroom"), 50)
+    t.start("watch", H(loc.HOME, area_id="office"), 10)
+    assert t.result()[1] == "phone"
+    t.set_ignored("phone", True)
+    assert t.result()[1] == "watch"
+    t.set_ignored("watch", True)
+    assert t.result()[1] == "phone"                                            # all ignored: better than nothing
+
+
+def test_usual_room_only_when_single():
+    assert loc.with_usual_room(H(loc.HOME), ["office"]) == (H(loc.HOME, area_id="office"), True)
+    assert loc.with_usual_room(H(loc.HOME), ["office", "kitchen"]) == (H(loc.HOME), False)
+    assert loc.with_usual_room(H(loc.HOME, area_id="kitchen"), ["office"]) == (H(loc.HOME, area_id="kitchen"), False)
+
+
+def test_normalize_and_watched():
+    c = loc.normalize_location({"mode": "calculated", "stable_seconds": "9999", "ignore_charging": True, "devices": [
+        {"id": "a", "name": " Phone ", "room_entity": "sensor.phone_area", "trackers": ["device_tracker.p", "device_tracker.p", "bad"],
+         "charging_entity": "sensor.phone_battery_state"}, {"id": "a"}, {"name": "no id"}]})
+    assert c["stable_seconds"] == 600 and len(c["devices"]) == 1 and c["devices"][0]["name"] == "Phone"
+    assert c["devices"][0]["trackers"] == ["device_tracker.p"]
+    assert loc.watched_entities(c) == {"sensor.phone_area", "device_tracker.p", "sensor.phone_battery_state"}
+    assert loc.normalize_location({"mode": "weird"})["mode"] == "none"
+    assert loc.watched_entities(loc.normalize_location({"mode": "entity", "entity_id": "input_text.where"})) == {"input_text.where"}
+
+
+def test_now_filters_by_profile_and_domain():
+    ents = [{"entity_id": "light.a", "name": "A", "domain": "light", "area_id": "office"},
+            {"entity_id": "sensor.t", "name": "T", "domain": "sensor", "area_id": "office"},
+            {"entity_id": "light.k", "name": "K", "domain": "light", "area_id": "kitchen"},
+            {"entity_id": "light.x", "name": "X", "domain": "light", "area_id": None}]
+    p = rules.new_profile("p", "Kid", rooms_mode="selected", rooms=["office"])
+    out = now_mod.build({"state": "home", "area_id": "office"}, AREAS, ents, p)
+    assert out["room"] == {"id": "office", "name": "Office"}
+    assert [e["entity_id"] for e in out["entities"]] == ["light.a"]
+    assert out["areas"] == {"office": "Office"}
+    admin = now_mod.build({"state": "away", "area_id": None}, AREAS, ents, None)
+    assert admin["room"] is None and {e["entity_id"] for e in admin["entities"]} == {"light.a", "light.k"}

@@ -1,5 +1,5 @@
-"""WebSocket commands. `view` and `me` are open to every logged-in user (they only return what the user's profile allows);
-everything else is for administrators."""
+"""WebSocket commands. `view`, `me` and `subscribe_now` are open to every logged-in user (they only return what the user's profile allows, and
+only the user's own location); everything else is for administrators."""
 from __future__ import annotations
 
 import uuid
@@ -7,10 +7,12 @@ import uuid
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
-from . import rules, view
-from .const import (DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_PROFILES, OPT_REDIRECT)
+from . import guide, location as loc, now as now_mod, rules, view
+from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_LOCATIONS, OPT_PROFILES,
+                    OPT_REDIRECT, SIGNAL_NOW)
 
 
 def _entry(hass: HomeAssistant):
@@ -24,7 +26,8 @@ def get_config(hass: HomeAssistant) -> dict:
     profiles = [rules.normalize(p) for p in o.get(OPT_PROFILES, [])]
     default = o.get(OPT_DEFAULT_PROFILE)
     return {"profiles": profiles, "default_profile_id": default if any(p["id"] == default for p in profiles) else None,
-            "redirect_non_admins": bool(o.get(OPT_REDIRECT, False)), "dashboard_path": o.get(OPT_DASHBOARD_PATH) or DEFAULT_DASHBOARD_PATH}
+            "redirect_non_admins": bool(o.get(OPT_REDIRECT, False)), "dashboard_path": o.get(OPT_DASHBOARD_PATH) or DEFAULT_DASHBOARD_PATH,
+            "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()}}
 
 
 def collect(hass: HomeAssistant) -> tuple[list[dict], list[dict], list[dict]]:
@@ -41,6 +44,31 @@ def collect(hass: HomeAssistant) -> tuple[list[dict], list[dict], list[dict]]:
         entities.append({"entity_id": e.entity_id, "domain": e.domain, "area_id": e.area_id or (device.area_id if device else None),
                          "name": (state.name if state else None) or e.name or e.original_name or e.entity_id})
     return floors, areas, entities
+
+
+def _manager(hass: HomeAssistant):
+    return hass.data.get(DOMAIN, {}).get(DATA_MANAGER)
+
+
+def profile_of(hass: HomeAssistant, user) -> tuple[bool, dict | None]:
+    """(allowed, profile): administrators are not filtered (None); a non-administrator without any profile is not allowed anything."""
+    if user.is_admin:
+        return True, None
+    cfg = get_config(hass)
+    p = rules.profile_for_user(cfg["profiles"], cfg["default_profile_id"], user.id)
+    return p is not None, p
+
+
+def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate: dict | None = None) -> dict:
+    """The "Now" content of a user. `simulate` (administrators' preview) replaces the location: {state, area_id?, zone?}."""
+    manager = _manager(hass)
+    location = dict(manager.get(user_id)) if manager else {"state": loc.UNKNOWN}
+    if simulate:
+        location.update({"state": simulate.get("state", loc.UNKNOWN), "area_id": simulate.get("area_id"), "zone": simulate.get("zone"),
+                         "assumed_room": False, "simulated": True, "since": None, "source": None})
+        location["area_name"] = manager.area_name(location["area_id"]) if manager else None
+    _floors, areas, entities = collect(hass)
+    return now_mod.build(location, areas, entities, profile)
 
 
 def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict:
@@ -69,6 +97,9 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_config)
     websocket_api.async_register_command(hass, ws_save_config)
     websocket_api.async_register_command(hass, ws_catalog)
+    websocket_api.async_register_command(hass, ws_subscribe_now)
+    websocket_api.async_register_command(hass, ws_location_catalog)
+    websocket_api.async_register_command(hass, ws_locations_state)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/view", vol.Optional("as_profile"): str})
@@ -97,7 +128,7 @@ async def ws_get_config(hass, connection, msg):
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/save_config", vol.Required("profiles"): [dict],
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
-                                  vol.Optional("dashboard_path"): str})
+                                  vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict}})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -119,6 +150,9 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_REDIRECT] = msg["redirect_non_admins"]
     if msg.get("dashboard_path"):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
+    if "locations" in msg:
+        options[OPT_LOCATIONS] = {uid: c for uid, c in ((u, loc.normalize_location(raw)) for u, raw in msg["locations"].items())
+                                  if c["mode"] != loc.MODE_NONE or c["devices"] or c["entity_id"]}
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"], get_config(hass))
 
@@ -132,3 +166,70 @@ async def ws_catalog(hass, connection, msg):
     domains = sorted({e["domain"] for e in entities})
     connection.send_result(msg["id"], {"users": users, "floors": floors, "areas": areas, "domains": domains,
                                        "entities": [{"entity_id": e["entity_id"], "name": e["name"], "domain": e["domain"]} for e in entities]})
+
+
+SIMULATE = vol.Schema({vol.Required("state"): vol.In([loc.HOME, loc.AWAY, loc.UNKNOWN]), vol.Optional("area_id"): vol.Any(str, None),
+                       vol.Optional("zone"): vol.Any(str, None)})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe_now", vol.Optional("as_user"): str, vol.Optional("as_profile"): str,
+                                  vol.Optional("simulate"): SIMULATE})
+@websocket_api.async_response
+async def ws_subscribe_now(hass, connection, msg):
+    """The "Now" content of the calling user, sent at once and again whenever it changes. Administrators may preview another user
+    (`as_user`), a profile (`as_profile`) and a location (`simulate`)."""
+    user = connection.user
+    if (msg.keys() & {"as_user", "as_profile", "simulate"}) and not user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Only administrators can preview another user, a profile or a location")
+        return
+    target = msg.get("as_user") or user.id
+    target_user = await hass.auth.async_get_user(target) if "as_user" in msg else user
+    if target_user is None:
+        connection.send_error(msg["id"], "not_found", "Unknown user")
+        return
+    simulate = msg.get("simulate")
+
+    def access() -> tuple[bool, dict | None]:
+        """Read again at every send: the profiles may have been saved since the subscription started."""
+        if "as_profile" in msg:
+            profile = next((p for p in get_config(hass)["profiles"] if p["id"] == msg["as_profile"]), None)
+            return profile is not None, profile
+        return profile_of(hass, target_user)
+
+    @callback
+    def send(uid=None) -> None:
+        if uid is not None and uid != target:
+            return
+        allowed, profile = access()
+        payload = build_now(hass, target, profile, simulate) if allowed else {"location": None, "room": None, "areas": {}, "entities": []}
+        connection.send_message(websocket_api.event_message(msg["id"], payload))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NOW, send)
+    connection.send_result(msg["id"])
+    send()
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/location_catalog"})
+@_admin
+async def ws_location_catalog(hass, connection, msg):
+    """What the guided location setup offers, with a first proposal for each user."""
+    users = [{"id": u.id, "name": u.name} for u in await hass.auth.async_get_users() if u.is_active and not u.system_generated]
+    out = guide.catalog(hass, users)
+    manager = _manager(hass)
+    out["home_structure"] = bool(manager and manager.usual is not None)
+    connection.send_result(msg["id"], out)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/locations_state"})
+@_admin
+async def ws_locations_state(hass, connection, msg):
+    """The live location of every user, for the setup page. Sent at once and on every change."""
+    @callback
+    def send(_uid=None) -> None:
+        m = _manager(hass)
+        users = (set(m.settings) | m.all_users()) if m else set()
+        connection.send_message(websocket_api.event_message(msg["id"], {uid: m.get(uid) for uid in sorted(users)} if m else {}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NOW, send)
+    connection.send_result(msg["id"])
+    send()

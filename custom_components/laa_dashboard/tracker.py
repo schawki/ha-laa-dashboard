@@ -1,0 +1,208 @@
+"""Follows the location of every user in Home Assistant, from the settings of each user (see `location.py` for the rules).
+
+Nothing is written to Home Assistant: no entity, no helper. The result is kept in memory and pushed to the dashboards that subscribe to it.
+Home Structure is optional: when it is installed, the usual rooms of each user help when a user is at home in an unknown room."""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.util import dt as dt_util
+
+from . import location as loc
+
+_LOGGER = logging.getLogger(__name__)
+HS_DOMAIN = "home_structure"
+HS_EVENT = "home_structure_changed"
+
+
+def area_list(hass: HomeAssistant) -> list[dict]:
+    return [{"id": a.id, "name": a.name, "aliases": sorted(a.aliases or []), "floor_id": a.floor_id} for a in ar.async_get(hass).areas.values()]
+
+
+def person_of_user(hass: HomeAssistant, user_id: str) -> str | None:
+    for s in hass.states.async_all("person"):
+        if s.attributes.get("user_id") == user_id:
+            return s.entity_id
+    return None
+
+
+async def usual_rooms(hass: HomeAssistant) -> dict[str, list[str]] | None:
+    """{user id: [area id]} from Home Structure, or None when it is not installed or cannot answer."""
+    if not hass.services.has_service(HS_DOMAIN, "get_occupants"):
+        return None
+    try:
+        resp = await hass.services.async_call(HS_DOMAIN, "get_occupants", {}, blocking=True, return_response=True)
+    except Exception as err:  # noqa: BLE001 - an optional source must never break the dashboard
+        _LOGGER.debug("Home Structure did not answer: %s", err)
+        return None
+    out: dict[str, list[str]] = {}
+    for u in (resp or {}).get("users") or []:
+        if isinstance(u, dict) and u.get("id"):
+            out[u["id"]] = [a for a in u.get("area_ids") or [] if isinstance(a, str)]
+    return out
+
+
+class LocationManager:
+    def __init__(self, hass: HomeAssistant, settings: dict[str, dict]) -> None:
+        self.hass = hass
+        self.settings = {uid: loc.normalize_location(c) for uid, c in settings.items()}
+        self.areas: list[dict] = []
+        self.usual: dict[str, list[str]] | None = None
+        self._trackers: dict[str, loc.UserTracker] = {}
+        self._results: dict[str, dict] = {}
+        self._listeners: list[Callable[[str], None]] = []
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._timers: dict[str, CALLBACK_TYPE] = {}
+
+    # ----- life cycle -----
+    async def async_start(self) -> None:
+        self.areas = area_list(self.hass)
+        self.usual = await usual_rooms(self.hass)
+        watched: set[str] = set()
+        for uid, c in self.settings.items():
+            watched |= loc.watched_entities(c)
+            if c["mode"] == loc.MODE_CALCULATED:
+                tr = loc.UserTracker([d["id"] for d in c["devices"]], c["stable_seconds"])
+                for d in c["devices"]:
+                    since = max([s.last_changed.timestamp() for s in self._device_states(d) if s] or [0.0])
+                    tr.start(d["id"], self._device_value(d), since)
+                    tr.set_ignored(d["id"], self._charging(c, d))
+                self._trackers[uid] = tr
+        persons = {s.entity_id for s in self.hass.states.async_all("person")}
+        watched |= persons
+        if watched:
+            self._unsubs.append(async_track_state_change_event(self.hass, sorted(watched), self._on_state))
+        self._unsubs.append(self.hass.bus.async_listen(HS_EVENT, self._on_structure))
+        self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
+        for uid in self.all_users():
+            self._results[uid] = self._compute(uid)
+
+    @callback
+    def async_stop(self) -> None:
+        for u in self._unsubs:
+            u()
+        for t in self._timers.values():
+            t()
+        self._unsubs.clear()
+        self._timers.clear()
+
+    def add_listener(self, cb: Callable[[str], None]) -> CALLBACK_TYPE:
+        self._listeners.append(cb)
+        return lambda: self._listeners.remove(cb) if cb in self._listeners else None
+
+    # ----- reading -----
+    def all_users(self) -> set[str]:
+        users = set(self.settings)
+        users.update(s.attributes["user_id"] for s in self.hass.states.async_all("person") if s.attributes.get("user_id"))
+        return users
+
+    def get(self, user_id: str) -> dict:
+        if user_id not in self._results:
+            self._results[user_id] = self._compute(user_id)
+        return self._results[user_id]
+
+    def area_name(self, area_id: str | None) -> str | None:
+        return next((a["name"] for a in self.areas if a["id"] == area_id), None)
+
+    def _device_states(self, d: dict) -> list:
+        return [self.hass.states.get(e) for e in [d["room_entity"], *d["trackers"]] if e]
+
+    def _device_value(self, d: dict) -> loc.Value:
+        room = None
+        if d["room_entity"]:
+            s = self.hass.states.get(d["room_entity"])
+            room = loc.resolve_area(s.state, dict(s.attributes), self.areas) if s else None
+        readings = [(s.state, s.last_updated.timestamp()) for s in (self.hass.states.get(t) for t in d["trackers"]) if s]
+        return loc.device_value(room, loc.freshest_tracker(readings))
+
+    def _charging(self, c: dict, d: dict) -> bool:
+        if not c["ignore_charging"] or not d["charging_entity"]:
+            return False
+        s = self.hass.states.get(d["charging_entity"])
+        return loc.is_charging(s.state if s else None)
+
+    def _compute(self, uid: str) -> dict:
+        c = self.settings.get(uid) or loc.normalize_location(None)
+        source, since, mode = None, None, c["mode"]
+        if mode == loc.MODE_CALCULATED and uid in self._trackers:
+            value, did, ts = self._trackers[uid].result()
+            source = next((d["name"] or d["id"] for d in c["devices"] if d["id"] == did), None)
+            since = ts or None
+        elif mode == loc.MODE_ENTITY and c["entity_id"] and (s := self.hass.states.get(c["entity_id"])):
+            value, since = loc.entity_value(s.state, dict(s.attributes), self.areas), s.last_changed.timestamp()
+        else:
+            value = loc.UNKNOWN_VALUE
+        if value.state == loc.UNKNOWN:            # nothing configured or nothing known: the person linked to the user still says home or away
+            pid = person_of_user(self.hass, uid)
+            ps = self.hass.states.get(pid) if pid else None
+            if ps and (pv := loc.tracker_value(ps.state)):
+                value, since, source = pv, ps.last_changed.timestamp(), pid
+        usual = (self.usual or {}).get(uid, [])
+        assumed = False
+        if c["use_usual_rooms"]:
+            value, assumed = loc.with_usual_room(value, usual)
+        return {"state": value.state, "area_id": value.area_id, "area_name": self.area_name(value.area_id), "zone": value.zone,
+                "since": dt_util.utc_from_timestamp(since).isoformat() if since else None, "source": source, "assumed_room": assumed,
+                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None}
+
+    # ----- events -----
+    def _publish(self, uid: str) -> None:
+        new = self._compute(uid)
+        if new != self._results.get(uid):
+            self._results[uid] = new
+            for cb in list(self._listeners):
+                cb(uid)
+
+    @callback
+    def _on_state(self, event: Event) -> None:
+        eid = event.data["entity_id"]
+        now = dt_util.utcnow().timestamp()
+        for uid, c in self.settings.items():
+            if eid not in loc.watched_entities(c):
+                continue
+            tr = self._trackers.get(uid)
+            if tr is not None:
+                for d in c["devices"]:
+                    if eid in (d["room_entity"], d["charging_entity"], *d["trackers"]):
+                        tr.set_ignored(d["id"], self._charging(c, d))
+                        deadline = tr.observe(d["id"], self._device_value(d), now)
+                        if deadline is not None:
+                            self._schedule(uid, deadline - now)
+            self._publish(uid)
+        if eid.startswith("person."):
+            for uid in self.all_users():
+                self._publish(uid)
+
+    def _schedule(self, uid: str, delay: float) -> None:
+        if (old := self._timers.pop(uid, None)) is not None:
+            old()
+
+        @callback
+        def fire(_now: Any) -> None:
+            self._timers.pop(uid, None)
+            tr = self._trackers.get(uid)
+            if tr is None:
+                return
+            tr.due(dt_util.utcnow().timestamp() + 0.001)
+            pending = [d.pending_since + tr.stable_seconds for d in tr.devices.values() if d.pending is not None]
+            if pending:
+                self._schedule(uid, max(0.0, min(pending) - dt_util.utcnow().timestamp()))
+            self._publish(uid)
+
+        self._timers[uid] = async_call_later(self.hass, max(0.0, delay), fire)
+
+    async def _on_structure(self, _event: Event) -> None:
+        self.usual = await usual_rooms(self.hass)
+        for uid in self.all_users():
+            self._publish(uid)
+
+    @callback
+    def _on_areas(self, _event: Event) -> None:
+        self.areas = area_list(self.hass)
+        for uid in self.all_users():
+            self._publish(uid)

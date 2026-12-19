@@ -10,3 +10,6 @@ PANEL_PATH = "laa-dashboard"
 PANEL_URL = "/laa_dashboard_static"
 PANEL_FILE = "laa-dashboard-panel.js"
 GLOBAL_FILE = "laa-dashboard.js"
+OPT_LOCATIONS = "locations"             # {user id: location settings}, see location.normalize_location
+SIGNAL_NOW = "laa_dashboard_now"        # dispatcher signal: the "Now" content of a user (or of everyone, with None) may have changed
+DATA_MANAGER = "manager"
