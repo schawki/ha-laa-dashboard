@@ -8,17 +8,29 @@ from . import rules
 
 # Kept short on purpose: what is worth a glance on a phone. Sensors and the like belong to the room views.
 NOW_DOMAINS = ["light", "switch", "fan", "media_player", "climate", "cover", "humidifier", "vacuum", "lock", "valve", "water_heater", "lawn_mower"]
+# A device that is first one of these is not a switch: a switch it carries is one of its settings (camera detection, motor direction, LED…).
+MAIN_DOMAINS = {"light", "fan", "media_player", "climate", "cover", "humidifier", "vacuum", "lock", "valve", "water_heater", "lawn_mower", "camera"}
 
 
-def build(location: dict, areas: list[dict], entities: list[dict], profile: dict | None) -> dict:
+def setting_switches(entities: list[dict], hidden: set[str] | None = None) -> set[str]:
+    """Switches carried by a device whose main purpose is something else. An entity hidden by the administrator does not count as the main
+    purpose (a plug's "do not disturb" indicator shows up as a light: once hidden, the plug's switch is the plug again)."""
+    hidden = hidden or set()
+    main_devices = {e["device_id"] for e in entities if e.get("device_id") and e["domain"] in MAIN_DOMAINS and e["entity_id"] not in hidden}
+    return {e["entity_id"] for e in entities if e["domain"] == "switch" and e.get("device_id") in main_devices}
+
+
+def build(location: dict, areas: list[dict], entities: list[dict], profile: dict | None, hidden: set[str] | None = None) -> dict:
     """location: as LocationManager.get returns it; areas [{id,name,floor_id}]; entities [{entity_id,name,domain,area_id}].
 
     Returns {location, room: {id, name} | None, areas: {id: name}, entities: [{entity_id, domain, area_id}]} with only the entities the profile
-    may see, in the domains of NOW_DOMAINS, that are in a room. profile None = no filtering (administrator)."""
+    may see, in the domains of NOW_DOMAINS, that are in a room, that are not a setting of a device and not in `hidden`.
+    profile None = no filtering (administrator)."""
     known = {a["id"]: a["name"] for a in areas}
+    left_out = setting_switches(entities, hidden) | (hidden or set())
     shown = [{"entity_id": e["entity_id"], "domain": e["domain"], "area_id": e["area_id"]}
              for e in sorted(entities, key=lambda e: (e["area_id"] or "", e["domain"], e["name"].casefold()))
-             if e["domain"] in NOW_DOMAINS and e["area_id"] in known
+             if e["domain"] in NOW_DOMAINS and e["area_id"] in known and e["entity_id"] not in left_out
              and (profile is None or rules.entity_visible(profile, e["entity_id"], e["domain"], e["area_id"]))]
     room_id = location.get("area_id") if location.get("state") == "home" else None
     room = {"id": room_id, "name": known[room_id]} if room_id in known else None

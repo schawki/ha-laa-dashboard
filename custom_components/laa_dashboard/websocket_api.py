@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
 from . import guide, location as loc, now as now_mod, rules, view
-from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_LOCATIONS, OPT_PROFILES,
+from .const import (DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DOMAIN, OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_LOCATIONS, OPT_NOW_HIDDEN, OPT_PROFILES,
                     OPT_REDIRECT, SIGNAL_NOW)
 
 
@@ -27,7 +27,8 @@ def get_config(hass: HomeAssistant) -> dict:
     default = o.get(OPT_DEFAULT_PROFILE)
     return {"profiles": profiles, "default_profile_id": default if any(p["id"] == default for p in profiles) else None,
             "redirect_non_admins": bool(o.get(OPT_REDIRECT, False)), "dashboard_path": o.get(OPT_DASHBOARD_PATH) or DEFAULT_DASHBOARD_PATH,
-            "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()}}
+            "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()},
+            "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x})}
 
 
 def collect(hass: HomeAssistant) -> tuple[list[dict], list[dict], list[dict]]:
@@ -42,7 +43,7 @@ def collect(hass: HomeAssistant) -> tuple[list[dict], list[dict], list[dict]]:
         device = devices.async_get(e.device_id) if e.device_id else None
         state = hass.states.get(e.entity_id)
         entities.append({"entity_id": e.entity_id, "domain": e.domain, "area_id": e.area_id or (device.area_id if device else None),
-                         "name": (state.name if state else None) or e.name or e.original_name or e.entity_id})
+                         "name": (state.name if state else None) or e.name or e.original_name or e.entity_id, "device_id": e.device_id})
     return floors, areas, entities
 
 
@@ -68,7 +69,7 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
                          "assumed_room": False, "simulated": True, "since": None, "source": None})
         location["area_name"] = manager.area_name(location["area_id"]) if manager else None
     _floors, areas, entities = collect(hass)
-    return now_mod.build(location, areas, entities, profile)
+    return now_mod.build(location, areas, entities, profile, hidden=set(get_config(hass)["now_hidden"]))
 
 
 def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict:
@@ -128,7 +129,8 @@ async def ws_get_config(hass, connection, msg):
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/save_config", vol.Required("profiles"): [dict],
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
-                                  vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict}})
+                                  vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
+                                  vol.Optional("now_hidden"): [str]})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -150,6 +152,8 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_REDIRECT] = msg["redirect_non_admins"]
     if msg.get("dashboard_path"):
         options[OPT_DASHBOARD_PATH] = msg["dashboard_path"].strip("/ ")
+    if "now_hidden" in msg:
+        options[OPT_NOW_HIDDEN] = sorted({x.strip() for x in msg["now_hidden"] if "." in x})
     if "locations" in msg:
         options[OPT_LOCATIONS] = {uid: c for uid, c in ((u, loc.normalize_location(raw)) for u, raw in msg["locations"].items())
                                   if c["mode"] != loc.MODE_NONE or c["devices"] or c["entity_id"] or c["activities"] or c["hints"]["enabled"]}

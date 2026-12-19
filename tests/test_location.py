@@ -175,3 +175,14 @@ def test_hints_only_when_uncertain():
     twice = [{"entity_id": "binary_sensor.p"}, {"entity_id": "binary_sensor.p"}]
     h = loc.normalize_hints({"enabled": True, "source": "manual", "minutes": "0", "entities": twice})
     assert h["minutes"] == 1 and len(h["entities"]) == 1 and loc.normalize_hints(None)["source"] == "home_structure"
+
+
+def test_now_leaves_out_device_settings_and_hidden_entities():
+    ents = [{"entity_id": "light.spots", "name": "Spots", "domain": "light", "area_id": "office", "device_id": "relay"},
+            {"entity_id": "switch.relay_network_led", "name": "LED", "domain": "switch", "area_id": "office", "device_id": "relay"},
+            {"entity_id": "camera.door", "name": "Door", "domain": "camera", "area_id": "office", "device_id": "cam"},
+            {"entity_id": "switch.door_detect", "name": "Detect", "domain": "switch", "area_id": "office", "device_id": "cam"},
+            {"entity_id": "switch.plug", "name": "Plug", "domain": "switch", "area_id": "office", "device_id": "plug"},
+            {"entity_id": "light.plug_dnd", "name": "DND", "domain": "light", "area_id": "office", "device_id": "plug"}]
+    out = now_mod.build({"state": "home", "area_id": "office"}, AREAS, ents, None, hidden={"light.plug_dnd"})
+    assert [e["entity_id"] for e in out["entities"]] == ["light.spots", "switch.plug"]

@@ -126,6 +126,8 @@ class LaaPanel extends LitElement {
       <h2>${T("dashboard")}</h2>
       <div class="row"><label>${T("dashboardPath")} <input type="text" .value=${this.cfg.dashboard_path} @input=${(e: Event) => (this.cfg = { ...this.cfg!, dashboard_path: (e.target as HTMLInputElement).value })} /></label>
         <button class="plain" @click=${this.createDashboard}>${T("createDashboard")}</button></div>
+      <h2>${T("nowHidden")}</h2><p class="hint">${T("nowHiddenHint")}</p>
+      <textarea .value=${(this.cfg.now_hidden ?? []).join("\n")} @change=${(e: Event) => (this.cfg = { ...this.cfg!, now_hidden: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.redirect_non_admins} @change=${(e: Event) => (this.cfg = { ...this.cfg!, redirect_non_admins: (e.target as HTMLInputElement).checked })} /> ${T("redirect")}</label></div>
       <p class="hint">${T("redirectHint")}</p>
       ${saveRow}

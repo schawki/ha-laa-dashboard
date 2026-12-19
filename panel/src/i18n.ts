@@ -10,6 +10,7 @@ const en = {
   redirectHint: "Cosmetic: they can still open any page by typing its address.", dashboard: "Dashboard", dashboardPath: "Address of the dashboard",
   createDashboard: "Create the dashboard", dashboardExists: "The dashboard exists", dashboardCreated: "Dashboard created", dashboardTitle: "Maison",
   administrator: "administrator", entitiesCount: "entities",
+  nowHidden: "Never in \"Now\"", nowHiddenHint: "One entity per line. For what is not a device but looks like one, such as a plug's \"do not disturb\" indicator. The settings of a device (a camera's detection, a motor's direction, a LED…) are already left out.",
   dashboardNeedsHyphen: "Home Assistant needs a hyphen in the address of a new dashboard (for example laa-maison).", dashboardFailed: "The dashboard could not be created:",
   // 0.2: location and "Now"
   tabProfiles: "Profiles", tabLocation: "Location", now: "Now",
@@ -51,6 +52,7 @@ const fr: typeof en = {
   redirectHint: "Cosmétique : ils peuvent toujours ouvrir une page en tapant son adresse.", dashboard: "Tableau de bord", dashboardPath: "Adresse du tableau de bord",
   createDashboard: "Créer le tableau de bord", dashboardExists: "Le tableau de bord existe", dashboardCreated: "Tableau de bord créé", dashboardTitle: "Maison",
   administrator: "administrateur", entitiesCount: "entités",
+  nowHidden: "Jamais dans « Maintenant »", nowHiddenHint: "Une entité par ligne. Pour ce qui n'est pas un appareil mais en a l'air, comme le voyant « ne pas déranger » d'une prise. Les réglages d'un appareil (détection d'une caméra, sens d'un moteur, LED…) sont déjà écartés.",
   dashboardNeedsHyphen: "Home Assistant exige un tiret dans l'adresse d'un nouveau tableau de bord (par exemple laa-maison).", dashboardFailed: "Le tableau de bord n'a pas pu être créé :",
   tabProfiles: "Profils", tabLocation: "Localisation", now: "Maintenant",
   locIntro: "L'endroit où se trouve chaque personne décide de ce qu'affiche la section « Maintenant ». Rien n'est créé dans Home Assistant : ni entité, ni assistant.",

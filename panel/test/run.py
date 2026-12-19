@@ -91,7 +91,11 @@ def main():
         pg2.locator("laa-dashboard-panel >> text=Create the dashboard").click()
         pg2.wait_for_selector("laa-dashboard-panel >> text=needs a hyphen")
         check("an address without hyphen is refused with a clear message", not any(c.get("type") == "lovelace/dashboards/create" for c in pg2.evaluate("window.calls")))
+        tas = pg2.locator("laa-dashboard-panel textarea")
+        tas.nth(tas.count() - 1).fill("light.plug_dnd"); tas.nth(tas.count() - 1).dispatch_event("change")
         check("save sends the config", any(c.get("type") == "laa_dashboard/save_config" for c in pg2.evaluate("window.calls")))
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])
         # Location tab
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()
         pg2.wait_for_selector("laa-location-tab >> text=Adam")

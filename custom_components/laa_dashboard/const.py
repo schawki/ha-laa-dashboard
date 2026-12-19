@@ -13,3 +13,4 @@ GLOBAL_FILE = "laa-dashboard.js"
 OPT_LOCATIONS = "locations"             # {user id: location settings}, see location.normalize_location
 SIGNAL_NOW = "laa_dashboard_now"        # dispatcher signal: the "Now" content of a user (or of everyone, with None) may have changed
 DATA_MANAGER = "manager"
+OPT_NOW_HIDDEN = "now_hidden"            # entities never shown in "Now" (indicators the rules cannot tell from devices)
