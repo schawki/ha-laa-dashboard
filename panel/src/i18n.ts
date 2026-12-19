@@ -28,6 +28,8 @@ const en = {
   activeHere: "On here", alsoHere: "Also in this room", stillOn: "Still on at home", nothingOn: "Nothing is on.", nothingHere: "Nothing to show in this room.",
   allOff: "Turn all off", locUnknown: "Your location is not known.", youAreIn: "You are in", youAreHome: "You are at home", youAreAway: "You are away",
   noAccess: "Nothing to show for your account.", isOn: "on", chooseUser: "Choose a person", entityNone: "Choose an entity",
+  otherAccounts: "Accounts without a person",
+  otherAccountsHint: "Accounts that no person is linked to: usually services and devices (MQTT, panels, bridges). Link a person to an account in Settings > People to list it above.",
 };
 const fr: typeof en = {
   title: "LAA Dashboard", intro: "Les profils décident de ce que chacun voit sur le tableau de bord. C'est un filtre d'affichage, pas un contrôle d'accès : l'API de Home Assistant reste ouverte à tout utilisateur connecté.",
@@ -57,6 +59,8 @@ const fr: typeof en = {
   activeHere: "Allumé ici", alsoHere: "Aussi dans cette pièce", stillOn: "Encore allumé à la maison", nothingOn: "Rien n'est allumé.", nothingHere: "Rien à afficher dans cette pièce.",
   allOff: "Tout éteindre", locUnknown: "Votre position n'est pas connue.", youAreIn: "Vous êtes dans", youAreHome: "Vous êtes à la maison", youAreAway: "Vous êtes absent",
   noAccess: "Rien à afficher pour votre compte.", isOn: "allumé(s)", chooseUser: "Choisir une personne", entityNone: "Choisir une entité",
+  otherAccounts: "Comptes sans personne",
+  otherAccountsHint: "Comptes auxquels aucune personne n'est liée : en général des services et des appareils (MQTT, écrans, passerelles). Liez une personne à un compte dans Paramètres > Personnes pour le voir plus haut.",
 };
 export type Key = keyof typeof en;
 export const t = (lang: string | undefined, k: Key): string => ((lang || "en").startsWith("fr") ? fr : en)[k];

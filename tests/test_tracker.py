@@ -175,3 +175,28 @@ async def test_guided_proposal_from_the_person(hass, hass_ws_client, hass_admin_
     assert len(prop["devices"]) == 2                                                          # the desktop computer is not proposed
     assert [s["entity_id"] for s in r["result"]["room_sources"]] == [area_sensor.entity_id]
     assert r["result"]["home_structure"] is False
+
+
+async def test_home_structure_that_answers_late(hass, house, hass_admin_user):
+    """Home Structure announces itself while it is still starting: its service refuses, then answers. LAA Dashboard tries again."""
+    from homeassistant.exceptions import ServiceValidationError
+    ready = {"ok": False}
+
+    async def occupants(call):
+        if not ready["ok"]:
+            raise ServiceValidationError("not loaded")
+        return {"rooms": {}, "users": [{"id": hass_admin_user.id, "area_ids": [house["office"]]}]}
+    MockConfigEntry(domain="home_structure").add_to_hass(hass)
+    hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
+    await setup_entry(hass)
+    assert (await _location(hass, hass_admin_user))["home_structure"] is False
+    ready["ok"] = True
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done()
+    loc = await _location(hass, hass_admin_user)
+    assert loc["home_structure"] is True and loc["area_id"] == house["office"] and loc["assumed_room"]
+
+
+async def test_no_retry_without_home_structure(hass, house, hass_admin_user):
+    await setup_entry(hass)
+    assert hass.data[DOMAIN]["manager"]._hs_retry is None                                   # not installed: nothing to wait for

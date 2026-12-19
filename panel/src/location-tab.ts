@@ -136,8 +136,12 @@ export class LaaLocationTab extends LitElement {
   render() {
     if (!this.cat) return nothing;
     const T = this.tr;
+    const people = this.cat.users.filter((u) => u.person), others = this.cat.users.filter((u) => !u.person);
     return html`<p class="hint">${T("locIntro")}</p><p class="hint">${this.cat.home_structure ? T("hsOn") : T("hsOff")}</p>
-      ${this.cat.users.map((u) => this.user(u))}
+      ${people.map((u) => this.user(u))}
+      ${others.length ? html`<details ?open=${others.some((u) => this.settings(u.id).mode !== "none")}>
+        <summary>${T("otherAccounts")} (${others.length})</summary><p class="hint">${T("otherAccountsHint")}</p>
+        ${others.map((u) => this.user(u))}</details>` : nothing}
       <h2>${T("previewNow")}</h2>
       <div class="row"><select @change=${(e: Event) => { this.previewUser = (e.target as HTMLSelectElement).value; this.previewNow(); }}>
           <option value="">${T("chooseUser")}</option>${this.cat.users.map((u) => html`<option value=${u.id} ?selected=${u.id === this.previewUser}>${u.name}</option>`)}</select>
@@ -157,7 +161,7 @@ export class LaaLocationTab extends LitElement {
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 12px; border: 1px solid var(--divider-color) }
     .chip .x { border: none; padding: 0 6px; font-size: 1.1em }
     input[type=text], input[type=number], select { padding: 6px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: inherit }
-    ul { margin: 4px 0 8px 18px; padding: 0 }
+    ul { margin: 4px 0 8px 18px; padding: 0 } details { margin: 12px 0 } summary { cursor: pointer; padding: 6px 0 }
   `;
 }
 if (!customElements.get("laa-location-tab")) customElements.define("laa-location-tab", LaaLocationTab);

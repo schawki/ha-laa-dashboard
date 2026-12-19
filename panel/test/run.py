@@ -17,7 +17,9 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
         "home_structure": True, "users": [{"id": "u1", "name": "Adam", "person": "person.adam", "proposal": {"mode": "calculated", "entity_id": None,
         "devices": [{"id": "d1", "name": "Phone", "room_entity": "sensor.phone_area", "trackers": [], "charging_entity": None}], "stable_seconds": 10,
-        "ignore_charging": False, "use_usual_rooms": True}}]}
+        "ignore_charging": False, "use_usual_rooms": True}},
+        {"id": "svc", "name": "Mosquitto", "person": None, "proposal": {"mode": "none", "entity_id": None, "devices": [], "stable_seconds": 10,
+         "ignore_charging": False, "use_usual_rooms": True}}]}
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
@@ -87,6 +89,7 @@ def main():
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()
         pg2.wait_for_selector("laa-location-tab >> text=Adam")
         check("live location shown", pg2.locator("laa-location-tab >> text=At home · in Salon").count() >= 1)
+        check("accounts without a person are folded", pg2.locator("laa-location-tab details:not([open]) >> text=Accounts without a person (1)").count() == 1)
         check("Home Structure detected", pg2.locator("laa-location-tab >> text=Home Structure is installed").count() == 1)
         pg2.locator("laa-location-tab select").first.select_option("calculated")
         pg2.locator("laa-location-tab >> text=Propose from the person's trackers").click()

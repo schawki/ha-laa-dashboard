@@ -8,7 +8,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
@@ -18,6 +19,7 @@ from . import location as loc
 _LOGGER = logging.getLogger(__name__)
 HS_DOMAIN = "home_structure"
 HS_EVENT = "home_structure_changed"
+HS_RETRY_DELAYS = (2, 5, 15, 30, 60, 120)   # seconds: Home Structure announces itself before its services can answer
 
 
 def area_list(hass: HomeAssistant) -> list[dict]:
@@ -58,11 +60,12 @@ class LocationManager:
         self._listeners: list[Callable[[str], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._timers: dict[str, CALLBACK_TYPE] = {}
+        self._hs_retry: CALLBACK_TYPE | None = None
 
     # ----- life cycle -----
     async def async_start(self) -> None:
         self.areas = area_list(self.hass)
-        self.usual = await usual_rooms(self.hass)
+        await self._async_read_structure(0)
         watched: set[str] = set()
         for uid, c in self.settings.items():
             watched |= loc.watched_entities(c)
@@ -78,6 +81,8 @@ class LocationManager:
         if watched:
             self._unsubs.append(async_track_state_change_event(self.hass, sorted(watched), self._on_state))
         self._unsubs.append(self.hass.bus.async_listen(HS_EVENT, self._on_structure))
+        if self.hass.state is not CoreState.running:       # read Home Structure again once everything has started
+            self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_structure))
         self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
         for uid in self.all_users():
             self._results[uid] = self._compute(uid)
@@ -88,6 +93,9 @@ class LocationManager:
             u()
         for t in self._timers.values():
             t()
+        if self._hs_retry is not None:
+            self._hs_retry()
+            self._hs_retry = None
         self._unsubs.clear()
         self._timers.clear()
 
@@ -196,10 +204,23 @@ class LocationManager:
 
         self._timers[uid] = async_call_later(self.hass, max(0.0, delay), fire)
 
-    async def _on_structure(self, _event: Event) -> None:
+    async def _on_structure(self, _event: Event | None = None) -> None:
+        await self._async_read_structure(0)
+
+    async def _async_read_structure(self, attempt: int) -> None:
+        """Reads the usual rooms. While Home Structure is installed but does not answer yet (it is starting), tries again a little later."""
+        if self._hs_retry is not None:
+            self._hs_retry()
+            self._hs_retry = None
         self.usual = await usual_rooms(self.hass)
         for uid in self.all_users():
             self._publish(uid)
+        if self.usual is None and self.hass.config_entries.async_entries(HS_DOMAIN) and attempt < len(HS_RETRY_DELAYS):
+            @callback
+            def retry(_now: Any) -> None:
+                self._hs_retry = None
+                self.hass.async_create_task(self._async_read_structure(attempt + 1))
+            self._hs_retry = async_call_later(self.hass, HS_RETRY_DELAYS[attempt], retry)
 
     @callback
     def _on_areas(self, _event: Event) -> None:
