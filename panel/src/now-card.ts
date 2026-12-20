@@ -119,8 +119,7 @@ class LaaNowCard extends LitElement {
       const near = new Set([...group, ...(n.adjacent ?? []), ...(n.floor ?? [])]);
       const activeIn = (r: string) => n.entities.filter((e) => e.area_id === r && on(e));
       const occupied = (r: string) => {
-        const main = n.main_of?.[r] ?? r;
-        return [r, main].some((a) => n.occupied?.includes(a) || states[n.presence?.[a] ?? ""]?.state === "on");
+        return [r, ...(n.main_of?.[r] ?? [])].some((a) => n.occupied?.includes(a) || states[n.presence?.[a] ?? ""]?.state === "on");
       };
       const mode = n.elsewhere ?? "always";
       const far = mode === "never" ? [] : [...new Set(n.entities.filter((e) => !near.has(e.area_id) && on(e)).map((e) => e.area_id))]

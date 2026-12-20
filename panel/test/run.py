@@ -18,7 +18,7 @@ NEAR_ROOMS = {"salon": "Salon", "dressing": "Dressing", "bureau": "Bureau", "cui
 NOW_NEAR = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": NEAR_ROOMS, "essential_domains": ["light"],
             "entities": [{"entity_id": f"light.n_{r}", "domain": "light", "area_id": r} for r in NEAR_ROOMS],
             "group": ["salon", "dressing"], "adjacent": ["bureau"], "floor": ["cuisine"], "elsewhere": "empty",
-            "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": "salon"}}
+            "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": ["salon"]}}
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
@@ -125,12 +125,16 @@ def main():
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("plugs are hidden by default and a chosen one is listed", last.get("hide_switches", True) is True and last.get("shown_switches") == ["switch.kettle"])
         check("only switches are offered in the plug list", pg2.locator("laa-dashboard-panel >> label:has-text('A light.a')").count() == 0)
-        pg2.locator("laa-dashboard-panel >> label:has-text('Dressing goes with') select").select_option("salon")
+        pg2.locator("laa-dashboard-panel >> details[data-room=salon] summary").click()
+        pg2.locator("laa-dashboard-panel >> details[data-room=salon] .checks").first.locator("label:has-text('Dressing') input").check()
+        pg2.locator("laa-dashboard-panel >> details[data-room=salon] .checks").last.locator("label:has-text('Dressing') input").check()
+        pg2.locator("laa-dashboard-panel >> text=rooms sharing a wall").click()
         pg2.locator("laa-dashboard-panel >> select:has(option[value=empty])").select_option("empty")
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("rooms that go together and the far-rooms rule are saved",
               last.get("attached_rooms") == {"salon": ["dressing"]} and last.get("attached_mode", "manual") == "manual" and last["profiles"][0].get("elsewhere") == "empty")
+        check("chosen neighbours and the walls setting are saved", last.get("neighbours") == {"salon": ["dressing"]} and last.get("count_walls") is False)
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])
         # Location tab
         pg2.locator("laa-dashboard-panel >> text=Location").first.click()

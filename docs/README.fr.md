@@ -34,6 +34,7 @@
 - **Pièces qui vont ensemble**, deux façons : choisies dans le panneau (chambre → dressing, salle de bain), ou depuis Home Structure : une pièce sans capteur de présence va avec sa seule voisine qui en a un (un couloir qui mène à plusieurs pièces équipées ne va avec aucune). Dans une pièce rattachée, tout le groupe est affiché.
 - **« Encore allumé ailleurs »** est un réglage du profil : *toujours*, *seulement là où personne ne se trouve* (une pièce est occupée quand LAA y place quelqu'un ou que son capteur de présence est actif, la pièce principale comptant pour ses pièces rattachées) ou *jamais*. Administrateurs : toujours. Qui est où n'est jamais envoyé, seulement quelles pièces sont occupées, et seulement pour ce réglage.
 - **Les onglets de toute la maison** (un par étage) ne sont plus affichés, sauf si une case du panneau les garde.
+- **0.3.1 :** une pièce peut aller avec plusieurs pièces (une salle de bain et un couloir partagés par deux chambres ; dans la pièce partagée elle-même, elle s'affiche seule). Les **voisines** se choisissent par pièce dans le panneau, ou, pour une pièce sans liste, viennent de Home Structure : les passages et, par défaut, les pièces qui partagent un mur.
 ## Installation
 
 1. HACS → dépôt personnalisé → ce dépôt (catégorie *Intégration*), installer, redémarrer.

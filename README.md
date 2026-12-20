@@ -33,6 +33,7 @@
 - **Rooms that go together**, two ways: chosen in the panel (bedroom → dressing, bathroom), or from Home Structure: a room without a presence sensor goes with its only neighbour that has one (a corridor leading to several rooms with a sensor goes with none). In an attached room, the whole group is shown.
 - **"Still on elsewhere"** is a profile setting: *always*, *only where nobody is* (a room counts as occupied when LAA places someone there or its presence sensor is on, the main room counting for its attached rooms) or *never*. Administrators: always. Who is where is never sent, only which rooms are occupied, and only for that rule.
 - **The tabs of the whole home** (one per floor) are no longer shown, unless a box in the panel keeps them.
+- **0.3.1:** a room may go with several rooms (a bathroom and a corridor shared by two bedrooms; in the shared room itself, it is shown alone). **Neighbours** are chosen per room in the panel, or, for a room without a list, taken from Home Structure: ways through and, by default, rooms sharing a wall.
 
 ## Install
 

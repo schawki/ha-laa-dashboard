@@ -342,10 +342,12 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     bath, hall = areas.async_create("Bath"), areas.async_create("Hall")
     for a in (house["office"], house["kitchen"], bath.id, hall.id):
         areas.async_update(a, floor_id=ground.floor_id)
-    adj = {house["office"]: [bath.id, hall.id], bath.id: [house["office"]], hall.id: [house["office"], house["kitchen"]], house["kitchen"]: [hall.id]}
+    conns = [{"a": f"area:{house['office']}", "b": f"area:{bath.id}", "passage": "normal"},
+             {"a": f"area:{house['office']}", "b": f"area:{hall.id}", "passage": "normal"},
+             {"a": f"area:{hall.id}", "b": f"area:{house['kitchen']}", "passage": "normal"}]
 
-    async def adjacency(call):
-        return {"adjacency": adj}
+    async def structure(call):
+        return {"spaces": [], "connections": conns}
 
     async def occupants(call):
         return {"rooms": {}, "users": []}
@@ -353,7 +355,7 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     async def room_sensors(call):
         return {"rooms": [{"area_id": a, "types": [{"key": "binary_sensor.occupancy", "primary": f"binary_sensor.{a}_presence"}]}
                           for a in (house["office"], house["kitchen"])]}
-    for name, func in (("get_adjacency", adjacency), ("get_occupants", occupants), ("get_room_sensors", room_sensors)):
+    for name, func in (("get_structure", structure), ("get_occupants", occupants), ("get_room_sensors", room_sensors)):
         hass.services.async_register("home_structure", name, func, supports_response=SupportsResponse.ONLY)
     await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}, "attached_mode": "auto",
                              "profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id], "elsewhere": "empty"}]})
@@ -365,9 +367,10 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     assert ev["elsewhere"] == "always" and "occupied" not in ev                               # an administrator: always, nothing about others
     r = await call(c, type="laa_dashboard/subscribe_now", as_profile="kid", simulate={"state": "home", "area_id": house["kitchen"]})
     ev = await next_event(c)
-    assert ev["elsewhere"] == "empty" and set(ev["occupied"]) == {house["office"], bath.id} and ev["main_of"] == {bath.id: house["office"]}
+    assert ev["elsewhere"] == "empty" and set(ev["occupied"]) == {house["office"], bath.id} and ev["main_of"] == {bath.id: [house["office"]]}
     assert ev["presence"] == {house["office"]: "binary_sensor.office_presence", house["kitchen"]: "binary_sensor.kitchen_presence"}
     r = await call(c, type="laa_dashboard/save_config", profiles=[], attached_mode="manual", attached_rooms={house["kitchen"]: [hall.id]},
-                   whole_house=True)
+                   whole_house=True, neighbours={house["kitchen"]: [house["office"]]}, count_walls=False)
     assert r["result"]["attached_rooms"] == {house["kitchen"]: [hall.id]} and r["result"]["whole_house"] is True
+    assert r["result"]["neighbours"] == {house["kitchen"]: [house["office"]]} and r["result"]["count_walls"] is False
     assert (await call(c, type="laa_dashboard/view"))["result"]["whole_house"] is True

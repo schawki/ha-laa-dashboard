@@ -37,17 +37,6 @@ class LaaPanel extends LitElement {
   }
 
   private get profile(): Profile | undefined { return this.cfg?.profiles.find((p) => p.id === this.sel); }
-  /** `room` goes with `main` ("" = with none); a room goes with one room at most, and a room others go with goes with none. */
-  private attach(room: string, main: string) {
-    const out: Record<string, string[]> = {};
-    for (const [m, list] of Object.entries(this.cfg!.attached_rooms ?? {})) {
-      const kept = list.filter((r) => r !== room && r !== main);
-      if (m !== room && kept.length) out[m] = kept;
-    }
-    if (main) out[main] = [...(out[main] ?? []), room].sort();
-    this.cfg = { ...this.cfg!, attached_rooms: out };
-  }
-
   private edit(patch: Partial<Profile>) {
     this.cfg = { ...this.cfg!, profiles: this.cfg!.profiles.map((p) => (p.id === this.sel ? { ...p, ...patch } : p)) };
   }
@@ -148,13 +137,27 @@ class LaaPanel extends LitElement {
       <h2>${T("attachedTitle")}</h2><p class="hint">${T("attachedHint")}</p>
       ${(["manual", "auto"] as const).map((m) => html`<div class="row"><label><input type="radio" name="attached" .checked=${(this.cfg!.attached_mode ?? "manual") === m}
         @change=${() => (this.cfg = { ...this.cfg!, attached_mode: m })} /> ${T(m === "manual" ? "attachedManual" : "attachedAuto")}</label></div>`)}
-      ${(this.cfg.attached_mode ?? "manual") === "auto" ? html`<p class="hint">${T("attachedNeedsHs")}</p>` : html`<div class="checks">${rooms.filter((r) => r.id !== "__none__").map((r) => {
-        const attached = this.cfg!.attached_rooms ?? {};
-        const main = Object.keys(attached).find((m) => attached[m].includes(r.id)) ?? "";
-        return html`<label>${r.name} ${T("attachedTo")} <select @change=${(e: Event) => this.attach(r.id, (e.target as HTMLSelectElement).value)}>
-          <option value="" ?selected=${!main}>${T("attachedNone")}</option>
-          ${rooms.filter((o) => o.id !== r.id && o.id !== "__none__").map((o) => html`<option value=${o.id} ?selected=${o.id === main}>${o.name}</option>`)}</select></label>`;
-      })}</div>`}
+      ${(this.cfg.attached_mode ?? "manual") === "auto" ? html`<p class="hint">${T("attachedNeedsHs")}</p>` : nothing}
+      <div class="row"><label><input type="checkbox" .checked=${this.cfg.count_walls ?? true}
+        @change=${(e: Event) => (this.cfg = { ...this.cfg!, count_walls: (e.target as HTMLInputElement).checked })} /> ${T("countWalls")}</label></div>
+      <p class="hint">${T("roomsHint")}</p>
+      ${rooms.filter((r) => r.id !== "__none__").map((r) => {
+        const others = rooms.filter((o) => o.id !== r.id && o.id !== "__none__");
+        const att = this.cfg!.attached_rooms?.[r.id] ?? [], nb = this.cfg!.neighbours?.[r.id] ?? [];
+        const set = (key: "attached_rooms" | "neighbours", id: string, on: boolean) => {
+          const map = { ...(this.cfg![key] ?? {}) };
+          const list = this.toggle(map[r.id] ?? [], id, on);
+          if (list.length) map[r.id] = list.sort(); else delete map[r.id];
+          this.cfg = { ...this.cfg!, [key]: map };
+        };
+        const names = (ids: string[]) => ids.map((i) => others.find((o) => o.id === i)?.name ?? i).join(", ");
+        return html`<details class="room" data-room=${r.id}><summary><b>${r.name}</b>
+            <span class="hint">${att.length ? ` · ${T("goWith")} : ${names(att)}` : ""}${nb.length ? ` · ${T("chosenNeighbours")} : ${names(nb)}` : ""}</span></summary>
+          ${(this.cfg!.attached_mode ?? "manual") === "manual" ? html`<h4>${T("goWith")}</h4>
+            ${this.checks(others, att, (id, on) => set("attached_rooms", id, on))}` : nothing}
+          <h4>${T("chosenNeighbours")}</h4><p class="hint">${T("chosenNeighboursHint")}</p>
+          ${this.checks(others, nb, (id, on) => set("neighbours", id, on))}</details>`;
+      })}
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.whole_house ?? false}
         @change=${(e: Event) => (this.cfg = { ...this.cfg!, whole_house: (e.target as HTMLInputElement).checked })} /> ${T("wholeHouse")}</label></div>
       <h2>${T("shownSwitches")}</h2>

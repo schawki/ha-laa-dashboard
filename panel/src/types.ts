@@ -6,6 +6,7 @@ export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
   now_hidden: string[]; hide_switches: boolean; shown_switches: string[]; essential_domains: string[];
   attached_mode: "manual" | "auto"; attached_rooms: Record<string, string[]>; whole_house: boolean;
+  neighbours: Record<string, string[]>; count_walls: boolean;
 }
 export interface Catalog {
   users: { id: string; name: string; is_admin: boolean }[]; floors: { id: string; name: string; level: number | null }[];
@@ -36,7 +37,7 @@ export interface Now {
   location: Location | null; room: { id: string; name: string } | null; areas: Record<string, string>;
   entities: { entity_id: string; domain: string; area_id: string }[]; essential_domains?: string[];
   group?: string[]; adjacent?: string[]; floor?: string[]; elsewhere?: "always" | "empty" | "never";
-  occupied?: string[]; presence?: Record<string, string>; main_of?: Record<string, string>;
+  occupied?: string[]; presence?: Record<string, string>; main_of?: Record<string, string[]>;
 }
 export interface Pick { entity_id: string; name: string; device: string | null; platform: string | null }
 export interface LocationCatalog {

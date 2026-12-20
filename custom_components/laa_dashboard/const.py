@@ -22,3 +22,5 @@ OPT_ATTACHED_MODE = "attached_mode"     # how rooms are attached to the room one
 OPT_ATTACHED = "attached_rooms"         # {main area id: [attached area id]}, used in "manual" mode
 OPT_WHOLE_HOUSE = "whole_house"         # keep the tabs of the whole home (one per floor) after "Now" (default: False)
 ATTACHED_MODES = ("manual", "auto")
+OPT_NEIGHBOURS = "neighbours"           # {area id: [neighbouring area id]} chosen per room; replaces Home Structure for that room
+OPT_COUNT_WALLS = "count_walls"         # with Home Structure, rooms sharing a wall are neighbours too (default: True)

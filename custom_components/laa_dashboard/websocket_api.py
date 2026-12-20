@@ -12,7 +12,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 
 from . import guide, location as loc, nearby, now as now_mod, rules, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
-                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
+                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
@@ -36,16 +36,28 @@ def get_config(hass: HomeAssistant) -> dict:
             "attached_mode": o.get(OPT_ATTACHED_MODE) if o.get(OPT_ATTACHED_MODE) in ATTACHED_MODES else "manual",
             "attached_rooms": {m: sorted({r for r in rooms if isinstance(r, str)}) for m, rooms in (o.get(OPT_ATTACHED) or {}).items()
                                if isinstance(m, str) and isinstance(rooms, list)},
-            "whole_house": bool(o.get(OPT_WHOLE_HOUSE, False))}
+            "whole_house": bool(o.get(OPT_WHOLE_HOUSE, False)),
+            "neighbours": {r: sorted({x for x in rooms if isinstance(x, str)}) for r, rooms in (o.get(OPT_NEIGHBOURS) or {}).items()
+                           if isinstance(r, str) and isinstance(rooms, list)},
+            "count_walls": bool(o.get(OPT_COUNT_WALLS, True))}
+
+
+def adjacency(hass: HomeAssistant, cfg: dict) -> dict[str, list[str]] | None:
+    """Neighbours from Home Structure (None without it): ways through, and walls when the setting says so."""
+    m = _manager(hass)
+    if m is None or m.connections is None:
+        return None
+    return nearby.neighbours_from(m.connections, cfg["count_walls"])
 
 
 def attached_rooms(hass: HomeAssistant, cfg: dict, known: set[str]) -> dict[str, list[str]]:
     """The attached rooms in force: the manual list, or what Home Structure gives in "auto" mode (nothing without it)."""
     if cfg["attached_mode"] == "auto":
         m = _manager(hass)
-        if m is None or m.adjacency is None:
+        adj = adjacency(hass, {**cfg, "count_walls": False})
+        if m is None or adj is None:
             return {}
-        return nearby.clean_attached(nearby.auto_attached(m.adjacency, set(m.presence)), known)
+        return nearby.clean_attached(nearby.auto_attached(adj, set(m.presence)), known)
     return nearby.clean_attached(cfg["attached_rooms"], known)
 
 
@@ -101,18 +113,20 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
     out.update({"group": [], "adjacent": [], "floor": []})
     if out["room"]:
         known = {a["id"] for a in areas}
-        out.update(nearby.around(out["room"]["id"], areas, manager.adjacency if manager else None, attached_rooms(hass, cfg, known)))
+        out.update(nearby.around(out["room"]["id"], areas, adjacency(hass, cfg), attached_rooms(hass, cfg, known), cfg["neighbours"]))
         names = {a["id"]: a["name"] for a in areas}
         out["areas"].update({a: names[a] for a in out["group"] if a in names})
         if out["elsewhere"] == "empty":
             # who is where, reduced to "someone is in this room or in its group": no names, and only for this rule
             attached = attached_rooms(hass, cfg, known)
-            mains = nearby.main_of(attached)
+            mains = nearby.mains_of(attached)
             occupied: set[str] = set()
             for uid in (manager.all_users() if manager else set()):
                 r = manager.get(uid)
                 if r.get("state") == loc.HOME and r.get("area_id"):
-                    occupied.update(nearby.group(r["area_id"], attached))
+                    occupied.add(r["area_id"])
+                    if r["area_id"] in attached:                  # someone in a main room: the rooms that go with it count as occupied
+                        occupied.update(attached[r["area_id"]])
             out["occupied"] = sorted(occupied)
             out["presence"] = {a: e for a, e in (manager.presence if manager else {}).items() if a in known}
             out["main_of"] = mains
@@ -180,7 +194,8 @@ async def ws_get_config(hass, connection, msg):
                                   vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
                                   vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str],
                                   vol.Optional("essential_domains"): [str], vol.Optional("attached_mode"): vol.In(ATTACHED_MODES),
-                                  vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool})
+                                  vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool,
+                                  vol.Optional("neighbours"): {str: [str]}, vol.Optional("count_walls"): bool})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -208,6 +223,10 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_ATTACHED_MODE] = msg["attached_mode"]
     if "attached_rooms" in msg:
         options[OPT_ATTACHED] = {m: sorted(set(r)) for m, r in msg["attached_rooms"].items() if r}
+    if "neighbours" in msg:
+        options[OPT_NEIGHBOURS] = {r: sorted(set(n) - {r}) for r, n in msg["neighbours"].items() if set(n) - {r}}
+    if "count_walls" in msg:
+        options[OPT_COUNT_WALLS] = msg["count_walls"]
     if "whole_house" in msg:
         options[OPT_WHOLE_HOUSE] = msg["whole_house"]
     if "hide_switches" in msg:
