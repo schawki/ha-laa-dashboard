@@ -3,6 +3,7 @@
 A profile is {id, name, user_ids, rooms_mode, rooms, domains_mode, domains, deny_domains, deny_entities, allow_entities, elsewhere}.
 `elsewhere` says what "Now" shows of the rooms far from the person (neither theirs, nor adjacent, nor on their floor) that still have
 something on: "always", "empty" (only the rooms where nobody is) or "never".
+`security` says whether the "Security" tab is shown ("shown", the default, or "hidden").
 `people` says what the "Where is everyone" tab shows: "room", "presence" (home, a zone or away) or "hidden" (no tab, the default).
 Order of the rules (the first that applies wins):
   1. entity in deny_entities            -> hidden (deny always wins)
@@ -37,7 +38,8 @@ def normalize(p: dict) -> dict:
             "domains_mode": "selected" if p.get("domains_mode") == "selected" else "all", "domains": lst("domains"),
             "deny_domains": lst("deny_domains"), "deny_entities": lst("deny_entities"), "allow_entities": lst("allow_entities"),
             "elsewhere": p.get("elsewhere") if p.get("elsewhere") in ELSEWHERE else "always",
-            "people": p.get("people") if p.get("people") in ("room", "presence", "hidden") else "hidden"}
+            "people": p.get("people") if p.get("people") in ("room", "presence", "hidden") else "hidden",
+            "security": p.get("security") if p.get("security") in ("shown", "hidden") else "shown"}
 
 
 def entity_visible(profile: dict, entity_id: str, domain: str, area_id: str | None) -> bool:

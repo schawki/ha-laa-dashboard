@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
-from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, tabs as tabs_mod, view
+from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, security as security_mod, tabs as tabs_mod, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
                     OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_TABS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
@@ -149,6 +149,11 @@ def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict
     out["whole_house"] = cfg["whole_house"]
     out["people"] = "room" if profile is None else profile["people"]
     out["tabs"] = tabs_mod.visible(cfg["tabs"], profile)
+    if profile is None or profile["security"] == "shown":
+        # the device class tells doors and windows from other binary sensors
+        classes = {e.entity_id: e.device_class or e.original_device_class for e in er.async_get(hass).entities.values()}
+        names = {a["id"]: a["name"] for a in areas}
+        out["security"] = security_mod.build([{**e, "device_class": classes.get(e["entity_id"])} for e in entities], names, profile)
     out["profile"] = {"id": profile["id"], "name": profile["name"]} if profile else None
     return out
 

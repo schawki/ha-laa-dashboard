@@ -82,6 +82,25 @@ def main():
         check("'Where is everyone' right after 'Now' when the profile allows it", [v["title"] for v in cfg3["views"]] == ["Now", "Where is everyone"])
         tabs = [{"id": "pr", "title": "Prières", "icon": "mdi:mosque", "view": {"cards": [{"type": "markdown", "content": "x"}]}},
                 {"id": "ex", "title": "Extra", "icon": "", "entities": ["light.a"]}, {"id": "lost", "title": "Lost", "icon": "", "missing": True}]
+        sec = {"lock": [{"entity_id": "lock.front", "name": "Front", "area": "Hall"}],
+               "opening": [{"entity_id": "binary_sensor.win", "name": "Window", "area": ""}],
+               "detector": [{"entity_id": "binary_sensor.leak", "name": "Leak", "area": "Bath"}],
+               "camera": [{"entity_id": "camera.garden", "name": "Garden", "area": ""}]}
+        cfg5 = pg.evaluate(f"(sec)=>customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false, security: sec}})}})", sec)
+        secv = next((v for v in cfg5["views"] if v["title"] == "Security"), None)
+        check("a 'Security' tab: live summary, then a section per kind, cameras as pictures",
+              secv is not None and secv["sections"][0]["cards"][0]["type"] == "custom:laa-security-card"
+              and [c["heading"] for c in [sec_["cards"][0] for sec_ in secv["sections"][1:]]] == ["Locks", "Doors and windows", "Detectors", "Cameras"]
+              and secv["sections"][-1]["cards"][1]["type"] == "picture-entity")
+        pg.evaluate("""(sec)=>{ const el=document.createElement('laa-security-card'); el.id='sec'; el.setConfig({groups: sec});
+          el.hass={...window.hass, states:{...window.hass.states, 'lock.front':{state:'locked'}, 'binary_sensor.win':{state:'off'}, 'binary_sensor.leak':{state:'off'}}};
+          document.body.appendChild(el); }""", sec)
+        pg.wait_for_timeout(100)
+        check("security summary: all closed", "Everything is closed" in pg.evaluate("document.querySelector('#sec').shadowRoot.textContent"))
+        pg.evaluate("""()=>{ const el=document.querySelector('#sec'); el.hass={...el.hass, states:{...el.hass.states, 'binary_sensor.win':{state:'on'}, 'binary_sensor.leak':{state:'on'}, 'lock.front':{state:'unlocked'}}}; }""")
+        pg.wait_for_timeout(100)
+        rows = pg.evaluate("[...document.querySelector('#sec').shadowRoot.querySelectorAll('.row')].map(r=>r.textContent.replace(/\\s+/g,' ').trim())")
+        check("security summary: the leak first, then the unlocked lock and the open window", len(rows) == 3 and rows[0].startswith("Leak") and "unlocked" in rows[1] and "open" in rows[2])
         cfg4 = pg.evaluate(f"(tabs)=>customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false, people:'room', tabs}})}})", tabs)
         check("added tabs after 'Where is everyone', a copied view keeps its cards under the tab's title",
               [v["title"] for v in cfg4["views"]] == ["Now", "Where is everyone", "Prières", "Extra", "Lost"]
@@ -150,6 +169,7 @@ def main():
         pg2.locator("laa-dashboard-panel >> text=rooms sharing a wall").click()
         pg2.locator("laa-dashboard-panel >> select:has(option[value=empty])").select_option("empty")
         pg2.locator("laa-dashboard-panel >> select:has(option[value=presence])").select_option("presence")
+        pg2.locator("laa-dashboard-panel >> select:has(option[value=shown])").select_option("hidden")
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("rooms that go together and the far-rooms rule are saved",
@@ -163,6 +183,7 @@ def main():
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         tb = (last.get("tabs") or [{}])[0]
         check("an added tab copying a dashboard's view is saved", tb.get("title") == "Prières" and tb.get("dashboard") == "prieres" and tb.get("view") == "p" and tb.get("source") == "view")
+        check("the 'Security' tab setting of the profile is saved", last["profiles"][0].get("security") == "hidden")
         check("the 'Where is everyone' level of the profile is saved", last["profiles"][0].get("people") == "presence")
         check("chosen neighbours and the walls setting are saved", last.get("neighbours") == {"salon": ["dressing"]} and last.get("count_walls") is False)
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])

@@ -1,8 +1,9 @@
 // Loaded for every user. 1) the dashboard strategy `custom:laa-dashboard`; 2) the live "Now" card; 3) the optional redirect of non-administrators.
 import type { View } from "./types";
-import { t } from "./i18n";
+import { t, type Key } from "./i18n";
 import "./now-card";
 import "./people-card";
+import "./security-card";
 
 const tile = (entity: string) => ({ type: "tile", entity });
 
@@ -23,6 +24,22 @@ export function viewToConfig(v: View, lang?: string, title?: string, asProfile?:
   if (keep && Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
   const anything = v.profile !== null || v.floors.length || Object.keys(v.other).length;
   if (!anything) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
+  // "Security": a live summary, then each kind of device (found by type on the server, cut to what the profile may see)
+  const sec = v.security;
+  if (anything && sec && Object.keys(sec).length) {
+    const heads: Record<string, [Key, string]> = { lock: ["secLocks", "mdi:lock"], alarm: ["secAlarm", "mdi:shield-home"],
+      opening: ["secOpenings", "mdi:door"], detector: ["secDetectors", "mdi:smoke-detector-variant"], camera: ["secCameras", "mdi:cctv"] };
+    const sections: any[] = [{ type: "grid", column_span: 2, cards: [{ type: "custom:laa-security-card", groups: sec }] }];
+    for (const [k, list] of Object.entries(sec)) {
+      if (!list?.length) continue;
+      const cards = k === "camera"
+        ? list.map((e) => ({ type: "picture-entity", entity: e.entity_id, camera_view: "auto", name: e.name, grid_options: { columns: 12 } }))
+        : list.map((e) => ({ ...tile(e.entity_id), name: e.area ? `${e.name} · ${e.area}` : e.name, grid_options: { columns: 6 } }));
+      sections.push({ type: "grid", ...(k === "camera" ? { column_span: 2 } : {}),
+        cards: [{ type: "heading", heading: t(lang, heads[k][0]), icon: heads[k][1] }, ...cards] });
+    }
+    views.unshift({ title: t(lang, "security"), path: "security", icon: "mdi:shield-home", type: "sections", max_columns: 2, sections });
+  }
   // added tabs (a copied view, or tiles), right after "Now" and "Where is everyone"
   if (anything) [...(v.tabs ?? [])].reverse().forEach((tb) => {
     const head = { title: tb.title || tb.id, path: `tab-${tb.id.replace(/[^a-z0-9_-]/gi, "")}`, ...(tb.icon ? { icon: tb.icon } : {}) };

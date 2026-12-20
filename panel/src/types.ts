@@ -1,6 +1,6 @@
 export interface Profile {
   id: string; name: string; user_ids: string[]; rooms_mode: "all" | "selected"; rooms: string[]; domains_mode: "all" | "selected"; domains: string[];
-  deny_domains: string[]; deny_entities: string[]; allow_entities: string[]; elsewhere?: "always" | "empty" | "never"; people?: "room" | "presence" | "hidden";
+  deny_domains: string[]; deny_entities: string[]; allow_entities: string[]; elsewhere?: "always" | "empty" | "never"; people?: "room" | "presence" | "hidden"; security?: "shown" | "hidden";
 }
 export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
@@ -17,6 +17,7 @@ export interface View {
   floors: { id: string; name: string | null; rooms: { id: string; name: string; entities: Record<string, { entity_id: string; name: string }[]> }[] }[];
   other: Record<string, { entity_id: string; name: string }[]>; whole_house?: boolean; people?: "room" | "presence" | "hidden";
   tabs?: { id: string; title: string; icon: string; view?: Record<string, unknown>; entities?: string[]; missing?: boolean }[];
+  security?: SecurityGroups;
 }
 
 // ---- 0.2: location ----
@@ -55,3 +56,5 @@ export interface People { level: "room" | "presence" | "hidden"; people: PersonL
 export interface Tab {
   id: string; title: string; icon: string; source: "view" | "entities"; dashboard: string; view: string; entities: string[]; profiles: string[];
 }
+
+export type SecurityGroups = Partial<Record<"lock" | "alarm" | "opening" | "detector" | "camera", { entity_id: string; name: string; area: string }[]>>;

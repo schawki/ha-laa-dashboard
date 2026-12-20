@@ -414,3 +414,15 @@ async def test_added_tabs_copy_a_view(hass, hass_ws_client, house, hass_read_onl
     assert got["ent"]["entities"] == ["light.extra"] and got["lost"]["missing"] is True
     kid = (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]["tabs"]
     assert [t["id"] for t in kid] == ["pr", "lost"]
+
+
+async def test_security_tab_follows_the_profile(hass, hass_ws_client, house, hass_read_only_user):
+    reg = er.async_get(hass)
+    reg.async_get_or_create("binary_sensor", "test", "door1", suggested_object_id="front_door", original_device_class="door")
+    hass.states.async_set("binary_sensor.front_door", "off", {"device_class": "door"})
+    await setup_entry(hass, {"profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id], "security": "hidden"},
+                                          {"id": "adult", "name": "Adult", "user_ids": []}]})
+    c = await hass_ws_client(hass)
+    assert [x["entity_id"] for x in (await call(c, type="laa_dashboard/view"))["result"]["security"]["opening"]] == ["binary_sensor.front_door"]
+    assert "security" not in (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]
+    assert "opening" in (await call(c, type="laa_dashboard/view", as_profile="adult"))["result"]["security"]

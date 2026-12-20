@@ -165,6 +165,9 @@ class LaaPanel extends LitElement {
         ${p.domains_mode === "selected" ? this.checks(c.domains.map((d) => ({ id: d, name: d })), p.domains, (id, on) => this.edit({ domains: this.toggle(p.domains, id, on) })) : nothing}
         <h2>${T("denyDomains")}</h2>${this.checks(c.domains.map((d) => ({ id: d, name: d })), p.deny_domains, (id, on) => this.edit({ deny_domains: this.toggle(p.deny_domains, id, on) }))}
         <p class="hint">${T("cameraNote")}</p>
+        <h2>${T("securityTitle")}</h2>
+        <select @change=${(e: Event) => this.edit({ security: (e.target as HTMLSelectElement).value as Profile["security"] })}>
+          ${(["shown", "hidden"] as const).map((m) => html`<option value=${m} ?selected=${(p.security ?? "shown") === m}>${T(m === "shown" ? "secShown" : "peopleHidden")}</option>`)}</select>
         <h2>${T("peopleTitle")}</h2>
         <select @change=${(e: Event) => this.edit({ people: (e.target as HTMLSelectElement).value as Profile["people"] })}>
           ${(["room", "presence", "hidden"] as const).map((m) => html`<option value=${m} ?selected=${(p.people ?? "hidden") === m}>${T(m === "room" ? "peopleRoom" : m === "presence" ? "peoplePresence" : "peopleHidden")}</option>`)}</select>
