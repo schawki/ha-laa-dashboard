@@ -23,6 +23,13 @@ export function viewToConfig(v: View, lang?: string, title?: string, asProfile?:
   if (keep && Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
   const anything = v.profile !== null || v.floors.length || Object.keys(v.other).length;
   if (!anything) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
+  // added tabs (a copied view, or tiles), right after "Now" and "Where is everyone"
+  if (anything) [...(v.tabs ?? [])].reverse().forEach((tb) => {
+    const head = { title: tb.title || tb.id, path: `tab-${tb.id.replace(/[^a-z0-9_-]/gi, "")}`, ...(tb.icon ? { icon: tb.icon } : {}) };
+    if (tb.view) views.unshift({ ...tb.view, ...head });
+    else if (tb.entities) views.unshift({ ...head, type: "sections", max_columns: 4, sections: [{ type: "grid", cards: tb.entities.map(tile) }] });
+    else views.unshift({ ...head, type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "tabMissing") }] }] });
+  });
   if (anything && (v.people === "room" || v.people === "presence"))
     views.unshift({ title: t(lang, "people"), path: "people", icon: "mdi:account-group", type: "sections", max_columns: 2,
       sections: [{ type: "grid", column_span: 2, cards: [{ type: "custom:laa-people-card", ...(asProfile ? { as_profile: asProfile } : {}) }] }] });

@@ -36,6 +36,7 @@
 - **0.3.1:** a room may go with several rooms (a bathroom and a corridor shared by two bedrooms; in the shared room itself, it is shown alone). **Neighbours** are chosen per room in the panel, or, for a room without a list, taken from Home Structure: ways through and, by default, rooms sharing a wall.
 
 - **0.3.2 — "Where is everyone"**: a tab right after "Now", live, with each person of the home: the room or the zone, since when and from which device (a usual room or a hint is marked as such). A profile setting says what it shows: *the room*, *home or away only* or *hidden* (no tab, the default for a profile). Administrators see the rooms. Only what the level allows leaves Home Assistant.
+- **0.3.3 — added tabs**: tabs of your own after "Now" and "Where is everyone" (prayer times, for example), set in the panel: a view copied from one of your dashboards (Home Assistant sends its cards, so it shows even to someone who cannot open that dashboard, and it follows the changes made to it) or a list of entities. Each tab can be limited to some profiles. The cards of a copied view are shown as they are: the profile's filters do not apply inside them.
 
 ## Install
 
@@ -47,4 +48,4 @@
 
 `pip install pytest-homeassistant-custom-component && pytest`; `cd panel && npm ci && npm run build` (the bundles in `frontend/` are committed); `python panel/test/run.py` for the browser checks.
 
-Roadmap: 0.3 security, permanent tabs (prayer times…), situations such as the night · 0.4 permanent panels and per-person blocks, "away" content chosen by interest · 0.5 each person edits their own dashboard.
+Roadmap: 0.3 security, situations such as the night · 0.4 permanent panels and per-person blocks, "away" content chosen by interest · 0.5 each person edits their own dashboard.

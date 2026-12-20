@@ -11,9 +11,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
-from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, view
+from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, tabs as tabs_mod, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
-                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
+                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_TABS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
@@ -40,7 +40,8 @@ def get_config(hass: HomeAssistant) -> dict:
             "whole_house": bool(o.get(OPT_WHOLE_HOUSE, False)),
             "neighbours": {r: sorted({x for x in rooms if isinstance(x, str)}) for r, rooms in (o.get(OPT_NEIGHBOURS) or {}).items()
                            if isinstance(r, str) and isinstance(rooms, list)},
-            "count_walls": bool(o.get(OPT_COUNT_WALLS, True))}
+            "count_walls": bool(o.get(OPT_COUNT_WALLS, True)),
+            "tabs": tabs_mod.normalize(o.get(OPT_TABS))}
 
 
 def adjacency(hass: HomeAssistant, cfg: dict) -> dict[str, list[str]] | None:
@@ -147,6 +148,7 @@ def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict
     out = view.build(floors, areas, entities, profile)
     out["whole_house"] = cfg["whole_house"]
     out["people"] = "room" if profile is None else profile["people"]
+    out["tabs"] = tabs_mod.visible(cfg["tabs"], profile)
     out["profile"] = {"id": profile["id"], "name": profile["name"]} if profile else None
     return out
 
@@ -174,7 +176,10 @@ async def ws_view(hass, connection, msg):
     if msg.get("as_profile") is not None and not connection.user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Only administrators can preview a profile")
         return
-    connection.send_result(msg["id"], build_view(hass, connection.user, msg.get("as_profile")))
+    out = build_view(hass, connection.user, msg.get("as_profile"))
+    if "tabs" in out:                # a user who may see nothing gets no tab either
+        out["tabs"] = await tabs_mod.build(hass, out["tabs"])
+    connection.send_result(msg["id"], out)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/me"})
@@ -198,7 +203,8 @@ async def ws_get_config(hass, connection, msg):
                                   vol.Optional("now_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str],
                                   vol.Optional("essential_domains"): [str], vol.Optional("attached_mode"): vol.In(ATTACHED_MODES),
                                   vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool,
-                                  vol.Optional("neighbours"): {str: [str]}, vol.Optional("count_walls"): bool})
+                                  vol.Optional("neighbours"): {str: [str]}, vol.Optional("count_walls"): bool,
+                                  vol.Optional("tabs"): [dict]})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -228,6 +234,8 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_ATTACHED] = {m: sorted(set(r)) for m, r in msg["attached_rooms"].items() if r}
     if "neighbours" in msg:
         options[OPT_NEIGHBOURS] = {r: sorted(set(n) - {r}) for r, n in msg["neighbours"].items() if set(n) - {r}}
+    if "tabs" in msg:
+        options[OPT_TABS] = tabs_mod.normalize(msg["tabs"])
     if "count_walls" in msg:
         options[OPT_COUNT_WALLS] = msg["count_walls"]
     if "whole_house" in msg:

@@ -24,3 +24,4 @@ OPT_WHOLE_HOUSE = "whole_house"         # keep the tabs of the whole home (one p
 ATTACHED_MODES = ("manual", "auto")
 OPT_NEIGHBOURS = "neighbours"           # {area id: [neighbouring area id]} chosen per room; replaces Home Structure for that room
 OPT_COUNT_WALLS = "count_walls"         # with Home Structure, rooms sharing a wall are neighbours too (default: True)
+OPT_TABS = "tabs"                       # tabs added after "Now" (see tabs.py)

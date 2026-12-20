@@ -6,7 +6,7 @@ export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
   now_hidden: string[]; hide_switches: boolean; shown_switches: string[]; essential_domains: string[];
   attached_mode: "manual" | "auto"; attached_rooms: Record<string, string[]>; whole_house: boolean;
-  neighbours: Record<string, string[]>; count_walls: boolean;
+  neighbours: Record<string, string[]>; count_walls: boolean; tabs: Tab[];
 }
 export interface Catalog {
   users: { id: string; name: string; is_admin: boolean }[]; floors: { id: string; name: string; level: number | null }[];
@@ -16,6 +16,7 @@ export interface View {
   profile: { id: string; name: string } | null;
   floors: { id: string; name: string | null; rooms: { id: string; name: string; entities: Record<string, { entity_id: string; name: string }[]> }[] }[];
   other: Record<string, { entity_id: string; name: string }[]>; whole_house?: boolean; people?: "room" | "presence" | "hidden";
+  tabs?: { id: string; title: string; icon: string; view?: Record<string, unknown>; entities?: string[]; missing?: boolean }[];
 }
 
 // ---- 0.2: location ----
@@ -50,3 +51,7 @@ export interface PersonLine {
   area_name?: string | null; since?: string | null; source?: string | null; assumed_room?: boolean; activity?: boolean; hint?: boolean;
 }
 export interface People { level: "room" | "presence" | "hidden"; people: PersonLine[]; }
+
+export interface Tab {
+  id: string; title: string; icon: string; source: "view" | "entities"; dashboard: string; view: string; entities: string[]; profiles: string[];
+}

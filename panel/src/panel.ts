@@ -1,7 +1,7 @@
 // Administrators' panel: profiles, "view as" preview, dashboard creation; location of each person (tab of its own).
 import { LitElement, html, css, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { Catalog, Config, Profile, View } from "./types";
+import type { Catalog, Config, Profile, Tab, View } from "./types";
 import { t, type Key } from "./i18n";
 import "./location-tab";
 
@@ -15,6 +15,8 @@ class LaaPanel extends LitElement {
   @state() private previewAs = "";
   @state() private preview?: View;
   @state() private msg = "";
+  @state() private dashboards: { url_path: string; title: string }[] = [];
+  @state() private viewsOf: Record<string, { ref: string; title: string }[]> = {};
   @state() private tab: "profiles" | "location" = "profiles";
   private tr = (k: Key) => t(this.hass?.language, k);
 
@@ -34,6 +36,53 @@ class LaaPanel extends LitElement {
     this.cat = await this.hass.callWS({ type: "laa_dashboard/catalog" });
     this.cfg = await this.hass.callWS({ type: "laa_dashboard/get_config" });
     this.sel = this.cfg!.profiles[0]?.id ?? "";
+    try {
+      const list: any[] = await this.hass.callWS({ type: "lovelace/dashboards/list" });
+      this.dashboards = list.filter((d) => d.mode === "storage" || d.mode === undefined).map((d) => ({ url_path: d.url_path, title: d.title || d.url_path }));
+    } catch { this.dashboards = []; }
+    for (const tb of this.cfg!.tabs ?? []) if (tb.source === "view") this.loadViews(tb.dashboard);
+  }
+
+  /** The views of a dashboard, to choose one in an added tab (a dashboard built by a strategy has none to copy). */
+  private async loadViews(dashboard: string) {
+    if (dashboard in this.viewsOf) return;
+    this.viewsOf = { ...this.viewsOf, [dashboard]: [] };
+    try {
+      const cfg: any = await this.hass.callWS({ type: "lovelace/config", ...(dashboard ? { url_path: dashboard } : {}) });
+      const views = (cfg?.views ?? []).map((v: any, i: number) => ({ ref: v.path || String(i), title: v.title || v.path || `#${i + 1}` }));
+      this.viewsOf = { ...this.viewsOf, [dashboard]: views };
+    } catch { /* no stored config: nothing to offer */ }
+  }
+
+  private setTab(i: number, patch: Partial<Tab>) {
+    const list = [...(this.cfg!.tabs ?? [])];
+    list[i] = { ...list[i], ...patch };
+    this.cfg = { ...this.cfg!, tabs: list };
+  }
+
+  private renderTabs(T: (k: Key) => string) {
+    const list = this.cfg!.tabs ?? [];
+    const add = () => this.cfg = { ...this.cfg!, tabs: [...list, { id: `tab${Date.now().toString(36)}`, title: "", icon: "", source: "view", dashboard: "",
+      view: "", entities: [], profiles: [] }] };
+    return html`<h2>${T("tabsTitle")}</h2><p class="hint">${T("tabsHint")}</p>
+      ${list.map((tb, i) => html`<div class="card tab-edit">
+        <div class="row"><label>${T("tabTitle")} <input type="text" .value=${tb.title} @input=${(e: Event) => this.setTab(i, { title: (e.target as HTMLInputElement).value })} /></label>
+          <label>${T("tabIcon")} <input type="text" placeholder="mdi:mosque" .value=${tb.icon} @input=${(e: Event) => this.setTab(i, { icon: (e.target as HTMLInputElement).value })} /></label>
+          <button class="plain" @click=${() => (this.cfg = { ...this.cfg!, tabs: list.filter((_, j) => j !== i) })}>${T("remove")}</button></div>
+        ${(["view", "entities"] as const).map((s) => html`<label><input type="radio" name=${`src-${tb.id}`} .checked=${tb.source === s}
+          @change=${() => this.setTab(i, { source: s })} /> ${T(s === "view" ? "tabFromView" : "tabFromEntities")}</label> `)}
+        ${tb.source === "view" ? html`<div class="row">
+            <label>${T("tabDashboard")} <select @change=${(e: Event) => { const d = (e.target as HTMLSelectElement).value; this.setTab(i, { dashboard: d, view: "" }); this.loadViews(d); }}>
+              <option value="" ?selected=${!tb.dashboard}>${T("defaultDashboard")}</option>
+              ${this.dashboards.map((d) => html`<option value=${d.url_path} ?selected=${d.url_path === tb.dashboard}>${d.title}</option>`)}</select></label>
+            <label>${T("tabView")} <select @change=${(e: Event) => this.setTab(i, { view: (e.target as HTMLSelectElement).value })}>
+              <option value="" ?selected=${!tb.view}>—</option>
+              ${(this.viewsOf[tb.dashboard] ?? []).map((v) => html`<option value=${v.ref} ?selected=${v.ref === tb.view}>${v.title}</option>`)}</select></label></div>`
+          : html`<label>${T("tabEntities")}<textarea .value=${tb.entities.join("\n")} @change=${(e: Event) => this.setTab(i, { entities: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea></label>`}
+        <h4>${T("tabSeenBy")}</h4>
+        ${this.checks(this.cfg!.profiles.map((p) => ({ id: p.id, name: p.name })), tb.profiles, (id, on) => this.setTab(i, { profiles: this.toggle(tb.profiles, id, on) }))}
+      </div>`)}
+      <button @click=${add}>+ ${T("addTab")}</button>`;
   }
 
   private get profile(): Profile | undefined { return this.cfg?.profiles.find((p) => p.id === this.sel); }
@@ -132,6 +181,7 @@ class LaaPanel extends LitElement {
       <h2>${T("dashboard")}</h2>
       <div class="row"><label>${T("dashboardPath")} <input type="text" .value=${this.cfg.dashboard_path} @input=${(e: Event) => (this.cfg = { ...this.cfg!, dashboard_path: (e.target as HTMLInputElement).value })} /></label>
         <button class="plain" @click=${this.createDashboard}>${T("createDashboard")}</button></div>
+      ${this.renderTabs(T)}
       <h2>${T("essentialDomains")}</h2><p class="hint">${T("essentialHint")}</p>
       <div class="checks">${["light", "climate", "fan", "cover", "media_player", "humidifier", "vacuum", "lock", "valve", "water_heater", "lawn_mower", "switch"].map((d) => html`<label>
         <input type="checkbox" .checked=${(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"]).includes(d)}

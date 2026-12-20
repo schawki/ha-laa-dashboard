@@ -47,7 +47,8 @@ HASS = """window.calls=[]; window.subs=[]; const R=%s; window.R=R; window.loadCa
  connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); if(m.type==='laa_dashboard/subscribe_people') cb(R.people); return ()=>{};}},
  callWS:async(m)=>{window.calls.push(m); if(m.type==='laa_dashboard/location_catalog')return R.lcat;
  if(m.type==='laa_dashboard/view')return R.view; if(m.type==='laa_dashboard/me')return R.me; if(m.type==='laa_dashboard/get_config')return R.cfg;
- if(m.type==='laa_dashboard/catalog')return R.cat; if(m.type==='laa_dashboard/save_config')return m; if(m.type==='lovelace/dashboards/list')return []; return {};}};"""
+ if(m.type==='laa_dashboard/catalog')return R.cat; if(m.type==='laa_dashboard/save_config')return m; if(m.type==='lovelace/dashboards/list')return [{url_path:'prieres',title:'Prières',mode:'storage'}];
+ if(m.type==='lovelace/config')return {views:[{path:'p',title:'Prières'}]}; return {};}};"""
 
 
 def main():
@@ -79,6 +80,13 @@ def main():
         check("without the whole-home tabs, only 'Now'", [v["title"] for v in cfg2["views"]] == ["Now"])
         cfg3 = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false, people:'presence'}})}})")
         check("'Where is everyone' right after 'Now' when the profile allows it", [v["title"] for v in cfg3["views"]] == ["Now", "Where is everyone"])
+        tabs = [{"id": "pr", "title": "Prières", "icon": "mdi:mosque", "view": {"cards": [{"type": "markdown", "content": "x"}]}},
+                {"id": "ex", "title": "Extra", "icon": "", "entities": ["light.a"]}, {"id": "lost", "title": "Lost", "icon": "", "missing": True}]
+        cfg4 = pg.evaluate(f"(tabs)=>customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false, people:'room', tabs}})}})", tabs)
+        check("added tabs after 'Where is everyone', a copied view keeps its cards under the tab's title",
+              [v["title"] for v in cfg4["views"]] == ["Now", "Where is everyone", "Prières", "Extra", "Lost"]
+              and cfg4["views"][2]["cards"] == [{"type": "markdown", "content": "x"}] and cfg4["views"][2]["icon"] == "mdi:mosque"
+              and cfg4["views"][3]["sections"][0]["cards"] == [{"type": "tile", "entity": "light.a"}] and "not found" in json.dumps(cfg4["views"][4]))
         pg.evaluate("()=>{const el=document.createElement('laa-people-card'); el.id='ppl'; el.setConfig({}); el.hass=window.hass; document.body.appendChild(el);}")
         pg.wait_for_selector("#ppl >> text=Chambre de Zayn")
         txt = pg.evaluate("document.querySelector('#ppl').shadowRoot.textContent")
@@ -146,6 +154,15 @@ def main():
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("rooms that go together and the far-rooms rule are saved",
               last.get("attached_rooms") == {"salon": ["dressing"]} and last.get("attached_mode", "manual") == "manual" and last["profiles"][0].get("elsewhere") == "empty")
+        pg2.locator("laa-dashboard-panel >> text=Add a tab").click()
+        pg2.locator("laa-dashboard-panel .tab-edit input[type=text]").first.fill("Prières")
+        pg2.locator("laa-dashboard-panel .tab-edit select").first.select_option("prieres")
+        pg2.wait_for_selector("laa-dashboard-panel .tab-edit option[value=p]", state="attached")
+        pg2.locator("laa-dashboard-panel .tab-edit select").nth(1).select_option("p")
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        tb = (last.get("tabs") or [{}])[0]
+        check("an added tab copying a dashboard's view is saved", tb.get("title") == "Prières" and tb.get("dashboard") == "prieres" and tb.get("view") == "p" and tb.get("source") == "view")
         check("the 'Where is everyone' level of the profile is saved", last["profiles"][0].get("people") == "presence")
         check("chosen neighbours and the walls setting are saved", last.get("neighbours") == {"salon": ["dressing"]} and last.get("count_walls") is False)
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])

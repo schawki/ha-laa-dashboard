@@ -394,3 +394,23 @@ async def test_where_is_everyone_follows_the_profile(hass, hass_ws_client, house
     assert (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]["people"] == "presence"
     assert (await call(c, type="laa_dashboard/view"))["result"]["people"] == "room"
     hass.states.async_set("person.boss", "not_home", {"user_id": hass_admin_user.id, "friendly_name": "Boss"})
+
+
+async def test_added_tabs_copy_a_view(hass, hass_ws_client, house, hass_read_only_user):
+    await setup_entry(hass, {"profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id]}]})
+    c = await hass_ws_client(hass)
+    r = await call(c, type="lovelace/dashboards/create", url_path="prieres-test", title="Prières", mode="storage")
+    assert r["success"], r
+    await call(c, type="lovelace/config/save", url_path="prieres-test",
+               config={"views": [{"title": "Prières", "path": "p", "icon": "mdi:x", "cards": [{"type": "markdown", "content": "hi"}]}]})
+    hass.states.async_set("light.extra", "on")
+    r = await call(c, type="laa_dashboard/save_config", profiles=[{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id]}],
+                   tabs=[{"id": "pr", "title": "Prayers", "icon": "mdi:mosque", "source": "view", "dashboard": "prieres-test", "view": "p"},
+                         {"id": "ent", "title": "Extra", "source": "entities", "entities": ["light.extra", "light.gone"], "profiles": ["nobody"]},
+                         {"id": "lost", "title": "Lost", "dashboard": "prieres-test", "view": "nope"}])
+    assert [t["id"] for t in r["result"]["tabs"]] == ["pr", "ent", "lost"]
+    got = {t["id"]: t for t in (await call(c, type="laa_dashboard/view"))["result"]["tabs"]}
+    assert got["pr"]["view"] == {"cards": [{"type": "markdown", "content": "hi"}]} and got["pr"]["title"] == "Prayers"
+    assert got["ent"]["entities"] == ["light.extra"] and got["lost"]["missing"] is True
+    kid = (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]["tabs"]
+    assert [t["id"] for t in kid] == ["pr", "lost"]
