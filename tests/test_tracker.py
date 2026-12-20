@@ -322,7 +322,7 @@ async def test_switches_hidden_unless_listed(hass, hass_ws_client, house, hass_a
     r = await call(c, type="laa_dashboard/subscribe_now")
     ev = await next_event(c)
     assert not any(e["domain"] == "switch" for e in ev["entities"])
-    assert ev["essential_domains"] == ["climate", "cover", "fan", "light"]                    # always shown in the room where one is
+    assert ev["essential_domains"] == ["climate", "cover", "fan", "humidifier", "light"]                    # always shown in the room where one is
     r = await call(c, type="laa_dashboard/save_config", profiles=[], essential_domains=["light", "media_player", "nope"])
     assert r["result"]["essential_domains"] == ["light", "media_player"]
     r = await call(c, type="laa_dashboard/save_config", profiles=[], shown_switches=["switch.kettle_plug", "light.not_a_switch"])
@@ -342,6 +342,11 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     bath, hall = areas.async_create("Bath"), areas.async_create("Hall")
     for a in (house["office"], house["kitchen"], bath.id, hall.id):
         areas.async_update(a, floor_id=ground.floor_id)
+    reg = er.async_get(hass)
+    for oid, dc in (("office_temp", "temperature"), ("office_hum", "humidity"), ("office_co2", "carbon_dioxide"), ("office_power", "power")):
+        e = reg.async_get_or_create("sensor", "test", oid, suggested_object_id=oid, original_device_class=dc)
+        reg.async_update_entity(e.entity_id, area_id=house["office"])
+        hass.states.async_set(e.entity_id, "1", {"device_class": dc})
     conns = [{"a": f"area:{house['office']}", "b": f"area:{bath.id}", "passage": "normal"},
              {"a": f"area:{house['office']}", "b": f"area:{hall.id}", "passage": "normal"},
              {"a": f"area:{hall.id}", "b": f"area:{house['kitchen']}", "passage": "normal"}]
@@ -353,7 +358,9 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
         return {"rooms": {}, "users": []}
 
     async def room_sensors(call):
-        return {"rooms": [{"area_id": a, "types": [{"key": "binary_sensor.occupancy", "primary": f"binary_sensor.{a}_presence"}]}
+        return {"rooms": [{"area_id": a, "types": [{"key": "binary_sensor.occupancy", "primary": f"binary_sensor.{a}_presence"},
+                                                   {"key": "sensor.humidity", "primary": "sensor.office_hum"},
+                                                   {"key": "sensor.temperature", "sensors": [{"entity_id": "sensor.office_temp"}]}]}
                           for a in (house["office"], house["kitchen"])]}
     for name, func in (("get_structure", structure), ("get_occupants", occupants), ("get_room_sensors", room_sensors)):
         hass.services.async_register("home_structure", name, func, supports_response=SupportsResponse.ONLY)
@@ -362,6 +369,8 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     c = await hass_ws_client(hass)
     await call(c, type="laa_dashboard/subscribe_now")
     ev = await next_event(c)
+    # the measures Home Structure retains, temperature first (its first sensor when it marks none), and no others
+    assert ev["measures"] == {house["office"]: ["sensor.office_temp", "sensor.office_hum"]}
     # the bath has no sensor and one neighbour with a sensor: attached; the hall leads to two rooms with a sensor: only adjacent
     assert ev["group"] == [house["office"], bath.id] and ev["adjacent"] == [hall.id] and ev["floor"] == [house["kitchen"]]
     assert ev["elsewhere"] == "always" and "occupied" not in ev                               # an administrator: always, nothing about others
@@ -373,6 +382,13 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
                    whole_house=True, neighbours={house["kitchen"]: [house["office"]]}, count_walls=False)
     assert r["result"]["attached_rooms"] == {house["kitchen"]: [hall.id]} and r["result"]["whole_house"] is True
     assert r["result"]["neighbours"] == {house["kitchen"]: [house["office"]]} and r["result"]["count_walls"] is False
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], measures_source="all", now_hidden=["sensor.office_hum"])
+    await hass.async_block_till_done()
+    c2 = await hass_ws_client(hass)
+    await call(c2, type="laa_dashboard/subscribe_now", simulate={"state": "home", "area_id": house["office"]})
+    ev = await next_event(c2)
+    # every measure of the room, by class order; a hidden one and a sensor of another kind (power) left out
+    assert ev["measures"] == {house["office"]: ["sensor.office_temp", "sensor.office_co2"]}
     assert (await call(c, type="laa_dashboard/view"))["result"]["whole_house"] is True
 
 

@@ -18,7 +18,8 @@ NEAR_ROOMS = {"salon": "Salon", "dressing": "Dressing", "bureau": "Bureau", "cui
 NOW_NEAR = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": NEAR_ROOMS, "essential_domains": ["light"],
             "entities": [{"entity_id": f"light.n_{r}", "domain": "light", "area_id": r} for r in NEAR_ROOMS],
             "group": ["salon", "dressing"], "adjacent": ["bureau"], "floor": ["cuisine"], "elsewhere": "empty",
-            "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": ["salon"]}}
+            "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": ["salon"]},
+            "measures": {"salon": ["sensor.salon_temp", "sensor.salon_missing"]}}
 PEOPLE = {"level": "room", "people": [
     {"entity_id": "person.zayn", "name": "Zayn", "picture": None, "state": "home", "zone": None, "area_name": "Chambre de Zayn",
      "since": "2026-12-20T09:05:00+00:00", "source": "Montre", "assumed_room": False, "activity": False, "hint": True},
@@ -37,6 +38,7 @@ STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"La
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           **{f"light.n_{r}": {"state": "off" if r == "dressing" else "on", "attributes": {"friendly_name": r}} for r in NEAR_ROOMS},
           "binary_sensor.chambre": {"state": "on", "attributes": {}},
+          "sensor.salon_temp": {"state": "21.5", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Salon T"}},
           "person.adam": {"state": "home", "attributes": {"device_trackers": ["device_tracker.phone"]}}}
 CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [], "areas": [{"id": "salon", "name": "Salon", "floor_id": None},
        {"id": "dressing", "name": "Dressing", "floor_id": None}], "domains": ["camera", "light", "switch"],
@@ -129,6 +131,8 @@ def main():
         tiles = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.tile')].map(t=>t.textContent)")
         check("the attached room comes with all its controls, even off", "light.n_dressing" in tiles and "light.n_salon" in tiles)
         check("an adjacent room shows what is on", "light.n_bureau" in tiles)
+        ms = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.measure')].map(m=>m.textContent.trim())")
+        check("the room's measures are shown with its controls (a missing sensor left out)", ms == ["21.5 °C"])
         check("the rest of the floor is folded by room", pg.locator("#now >> text=Cuisine · 1 on").count() == 1 and "light.n_cuisine" not in tiles)
         check("far away: shown where nobody is, not where the presence sensor is on",
               "light.n_garage" in tiles and "light.n_chambre" not in tiles and pg.locator("#now >> text=Still on elsewhere").count() == 1)
@@ -187,6 +191,10 @@ def main():
         pg2.locator("laa-dashboard-panel textarea.sec-hidden").dispatch_event("change")
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        pg2.locator("laa-dashboard-panel >> text=Every sensor of the room").click()
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        last2 = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("the measures source is saved", last2.get("measures_source") == "all")
         check("the 'Never in Security' list is saved", last.get("security_hidden") == ["lock.cloud", "camera.dup"])
         check("the 'Security' tab setting of the profile is saved", last["profiles"][0].get("security") == "hidden")
         check("the 'Where is everyone' level of the profile is saved", last["profiles"][0].get("people") == "presence")

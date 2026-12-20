@@ -187,8 +187,8 @@ class LaaPanel extends LitElement {
       ${this.renderTabs(T)}
       <h2>${T("essentialDomains")}</h2><p class="hint">${T("essentialHint")}</p>
       <div class="checks">${["light", "climate", "fan", "cover", "media_player", "humidifier", "vacuum", "lock", "valve", "water_heater", "lawn_mower", "switch"].map((d) => html`<label>
-        <input type="checkbox" .checked=${(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"]).includes(d)}
-          @change=${(e: Event) => (this.cfg = { ...this.cfg!, essential_domains: this.toggle(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "light"], d, (e.target as HTMLInputElement).checked) })} />
+        <input type="checkbox" .checked=${(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "humidifier", "light"]).includes(d)}
+          @change=${(e: Event) => (this.cfg = { ...this.cfg!, essential_domains: this.toggle(this.cfg!.essential_domains ?? ["climate", "cover", "fan", "humidifier", "light"], d, (e.target as HTMLInputElement).checked) })} />
         ${this.hass?.localize?.(`component.${d}.title`) || d}</label>`)}</div>
       <h2>${T("attachedTitle")}</h2><p class="hint">${T("attachedHint")}</p>
       ${(["manual", "auto"] as const).map((m) => html`<div class="row"><label><input type="radio" name="attached" .checked=${(this.cfg!.attached_mode ?? "manual") === m}
@@ -224,6 +224,9 @@ class LaaPanel extends LitElement {
           .checked=${(this.cfg!.shown_switches ?? []).includes(x.entity_id)}
           @change=${(e: Event) => (this.cfg = { ...this.cfg!, shown_switches: this.toggle(this.cfg!.shown_switches ?? [], x.entity_id, (e.target as HTMLInputElement).checked) })} />
           ${x.name} <span class="hint">${x.entity_id}</span></label>`)}</div>` : nothing}
+      <h2>${T("measuresTitle")}</h2>
+      ${(["home_structure", "all"] as const).map((m) => html`<div class="row"><label><input type="radio" name="measures" .checked=${(this.cfg!.measures_source ?? "home_structure") === m}
+        @change=${() => (this.cfg = { ...this.cfg!, measures_source: m })} /> ${T(m === "home_structure" ? "measuresHs" : "measuresAll")}</label></div>`)}
       <h2>${T("securityHidden")}</h2><p class="hint">${T("securityHiddenHint")}</p>
       <textarea class="sec-hidden" .value=${(this.cfg.security_hidden ?? []).join("\n")} @change=${(e: Event) => (this.cfg = { ...this.cfg!, security_hidden: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       <h2>${T("nowHidden")}</h2><p class="hint">${T("nowHiddenHint")}</p>

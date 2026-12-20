@@ -106,7 +106,7 @@ class LaaNowCard extends LitElement {
     if (n?.location?.state === "home" && n.room) {
       // The room where the person is and the rooms attached to it: the essential controls always (on first), the rest when it runs, the
       // others folded. Around it, only what is on: adjacent rooms, the rest of the floor (folded by room), and the rooms far away.
-      const essential = new Set(n.essential_domains ?? ["light", "climate", "fan", "cover"]);
+      const essential = new Set(n.essential_domains ?? ["light", "climate", "fan", "cover", "humidifier"]);
       const group = n.group?.length ? n.group : [n.room.id];
       const inGroup = new Set(group);
       const here = n.entities.filter((e) => inGroup.has(e.area_id));
@@ -115,7 +115,8 @@ class LaaNowCard extends LitElement {
       const lightsOn = here.filter((e) => e.domain === "light" && on(e)).map((e) => e.entity_id);
       const rest = here.filter((e) => !ess(e));
       const running = rest.filter(on), others = rest.filter((e) => !on(e));
-      const controls = group.map((r) => [r, sorted(here.filter((e) => e.area_id === r && ess(e)))] as const).filter(([, l]) => l.length);
+      const controls = group.map((r) => [r, sorted(here.filter((e) => e.area_id === r && ess(e)))] as const)
+        .filter(([r, l]) => l.length || n.measures?.[r]?.length);
       const near = new Set([...group, ...(n.adjacent ?? []), ...(n.floor ?? [])]);
       const activeIn = (r: string) => n.entities.filter((e) => e.area_id === r && on(e));
       const occupied = (r: string) => {
@@ -138,6 +139,7 @@ class LaaNowCard extends LitElement {
       body = html`${controls.length ? html`<h3>${this.tr("controlsHere")}</h3>
           ${lightsOn.length >= 2 ? html`<button class="off" @click=${() => this.hass.callService("homeassistant", "turn_off", { entity_id: lightsOn })}>${this.tr("allLightsOff")}</button>` : nothing}
           ${controls.map(([r, list]) => html`${group.length > 1 ? html`<h4>${n.areas[r] ?? r}</h4>` : nothing}
+            ${this.measureRow(n.measures?.[r] ?? [])}
             <div class="grid">${list.map((e) => html`<div class=${on(e) ? "on" : ""}>${this.tile(e.entity_id)}</div>`)}</div>`)}` : nothing}
         ${running.length ? html`<h3>${this.tr("activeHere")}</h3>${this.block("here", running, true)}` : nothing}
         ${!here.length ? html`<p class="hint">${this.tr("nothingHere")}</p>` : nothing}
@@ -156,7 +158,30 @@ class LaaNowCard extends LitElement {
     return html`<ha-card><div class="wrap"><div class="head">${this.headline()}</div>${body}</div></ha-card>`;
   }
 
+  /** The room's measures (temperature, humidity, air quality) as small chips; a tap opens the sensor and its history. */
+  private measureRow(ids: string[]) {
+    const states = this.hass?.states ?? {};
+    const shown = ids.filter((id) => states[id]);
+    if (!shown.length) return nothing;
+    const icons: Record<string, string> = { temperature: "mdi:thermometer", humidity: "mdi:water-percent", carbon_dioxide: "mdi:molecule-co2",
+      pm25: "mdi:blur", pm10: "mdi:blur-linear", pm1: "mdi:blur-radial", volatile_organic_compounds: "mdi:air-filter",
+      volatile_organic_compounds_parts: "mdi:air-filter", aqi: "mdi:air-filter", ozone: "mdi:weather-hazy", nitrogen_dioxide: "mdi:smog",
+      carbon_monoxide: "mdi:molecule-co" };
+    const open = (id: string) => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
+    return html`<div class="measures">${shown.map((id) => {
+      const st = states[id], a = st.attributes ?? {};
+      const bad = ["unavailable", "unknown"].includes(st.state);
+      const value = bad ? "—" : (this.hass.formatEntityState?.(st) ?? `${st.state} ${a.unit_of_measurement ?? ""}`);
+      return html`<button class="measure" title=${a.friendly_name ?? id} @click=${() => open(id)}>
+        <ha-icon icon=${a.icon ?? icons[a.device_class] ?? "mdi:gauge"}></ha-icon><span>${value}</span></button>`;
+    })}</div>`;
+  }
+
   static styles = css`
+    .measures { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px }
+    .measure { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 16px;
+      background: var(--secondary-background-color); font-size: .95em }
+    .measure ha-icon { --mdc-icon-size: 18px; color: var(--state-icon-color, var(--secondary-text-color)) }
     .wrap { padding: 12px 16px 16px } .head { font-size: 1.15em; margin-bottom: 8px; line-height: 1.4 }
     h3 { font-size: 1em; font-weight: 500; margin: 12px 0 8px } h4 { font-size: .95em; font-weight: 500; margin: 10px 0 6px; color: var(--secondary-text-color) }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 4px 0 }

@@ -13,7 +13,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 
 from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, security as security_mod, tabs as tabs_mod, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
-                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_TABS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
+                    OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_MEASURES_SOURCE, OPT_TABS, MEASURE_CLASSES, MEASURES_SOURCES, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_SECURITY_HIDDEN, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
@@ -42,7 +42,8 @@ def get_config(hass: HomeAssistant) -> dict:
             "neighbours": {r: sorted({x for x in rooms if isinstance(x, str)}) for r, rooms in (o.get(OPT_NEIGHBOURS) or {}).items()
                            if isinstance(r, str) and isinstance(rooms, list)},
             "count_walls": bool(o.get(OPT_COUNT_WALLS, True)),
-            "tabs": tabs_mod.normalize(o.get(OPT_TABS))}
+            "tabs": tabs_mod.normalize(o.get(OPT_TABS)),
+            "measures_source": o.get(OPT_MEASURES_SOURCE) if o.get(OPT_MEASURES_SOURCE) in MEASURES_SOURCES else "home_structure"}
 
 
 def adjacency(hass: HomeAssistant, cfg: dict) -> dict[str, list[str]] | None:
@@ -119,6 +120,14 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
         out.update(nearby.around(out["room"]["id"], areas, adjacency(hass, cfg), attached_rooms(hass, cfg, known), cfg["neighbours"]))
         names = {a["id"]: a["name"] for a in areas}
         out["areas"].update({a: names[a] for a in out["group"] if a in names})
+        # the measures of the room and of the rooms that go with it: Home Structure's choice, or every sensor of the room (also when
+        # Home Structure is chosen but not installed)
+        visible = [e for e in entities if profile is None or rules.entity_visible(profile, e["entity_id"], e["domain"], e.get("area_id"))]
+        use_hs = cfg["measures_source"] == "home_structure" and manager is not None and manager.usual is not None
+        classes = {} if use_hs else {e.entity_id: e.device_class or e.original_device_class for e in er.async_get(hass).entities.values()
+                                     if e.domain == "sensor"}
+        out["measures"] = now_mod.measures(out["group"], visible, classes, manager.measures if use_hs else None, MEASURE_CLASSES,
+                                           set(cfg["now_hidden"]))
         if out["elsewhere"] == "empty":
             # who is where, reduced to "someone is in this room or in its group": no names, and only for this rule
             attached = attached_rooms(hass, cfg, known)
@@ -212,7 +221,7 @@ async def ws_get_config(hass, connection, msg):
                                   vol.Optional("essential_domains"): [str], vol.Optional("attached_mode"): vol.In(ATTACHED_MODES),
                                   vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool,
                                   vol.Optional("neighbours"): {str: [str]}, vol.Optional("count_walls"): bool,
-                                  vol.Optional("tabs"): [dict]})
+                                  vol.Optional("tabs"): [dict], vol.Optional("measures_source"): vol.In(MEASURES_SOURCES)})
 @_admin
 async def ws_save_config(hass, connection, msg):
     entry = _entry(hass)
@@ -242,6 +251,8 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_ATTACHED] = {m: sorted(set(r)) for m, r in msg["attached_rooms"].items() if r}
     if "neighbours" in msg:
         options[OPT_NEIGHBOURS] = {r: sorted(set(n) - {r}) for r, n in msg["neighbours"].items() if set(n) - {r}}
+    if "measures_source" in msg:
+        options[OPT_MEASURES_SOURCE] = msg["measures_source"]
     if "tabs" in msg:
         options[OPT_TABS] = tabs_mod.normalize(msg["tabs"])
     if "count_walls" in msg:

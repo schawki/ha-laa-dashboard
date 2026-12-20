@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.util import dt as dt_util
 
 from . import location as loc
+from .const import MEASURE_CLASSES
 
 _LOGGER = logging.getLogger(__name__)
 HISTORY_HOURS = 24          # how far back the last real move of each device is looked for at start-up
@@ -53,23 +54,34 @@ async def usual_rooms(hass: HomeAssistant) -> dict[str, list[str]] | None:
 
 async def room_presence(hass: HomeAssistant) -> dict[str, str]:
     """{area id: the presence sensor Home Structure chose for the room} (category occupancy, else presence, else motion), or {}."""
+    return (await room_sensors(hass))[0]
+
+
+async def room_sensors(hass: HomeAssistant) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """({area id: presence sensor}, {area id: {measure class: sensor}}) as Home Structure chose them, or ({}, {})."""
     if not hass.services.has_service(HS_DOMAIN, "get_room_sensors"):
-        return {}
+        return {}, {}
     try:
         resp = await hass.services.async_call(HS_DOMAIN, "get_room_sensors", {}, blocking=True, return_response=True)
     except Exception as err:  # noqa: BLE001 - optional
         _LOGGER.debug("Home Structure did not give the room sensors: %s", err)
-        return {}
+        return {}, {}
     out: dict[str, str] = {}
+    measures: dict[str, dict[str, str]] = {}
     for room in (resp or {}).get("rooms") or []:
         by_key = {t.get("key"): t for t in room.get("types") or [] if isinstance(t, dict)}
+        area = room.get("area_id")
+        if not area:
+            continue
+        first = lambda t: (t or {}).get("primary") or next((x.get("entity_id") for x in (t or {}).get("sensors") or []), None)  # noqa: E731
         for key in ("binary_sensor.occupancy", "binary_sensor.presence", "binary_sensor.motion"):
-            t = by_key.get(key)
-            chosen = (t or {}).get("primary") or next((x.get("entity_id") for x in (t or {}).get("sensors") or []), None)
-            if room.get("area_id") and chosen:
-                out[room["area_id"]] = chosen
+            if chosen := first(by_key.get(key)):
+                out[area] = chosen
                 break
-    return out
+        for cls in MEASURE_CLASSES:
+            if chosen := first(by_key.get(f"sensor.{cls}")):
+                measures.setdefault(area, {})[cls] = chosen
+    return out, measures
 
 
 async def connections(hass: HomeAssistant) -> list[dict] | None:
@@ -98,6 +110,7 @@ class LocationManager:
         self._timers: dict[str, CALLBACK_TYPE] = {}
         self._hs_retry: CALLBACK_TYPE | None = None
         self.presence: dict[str, str] = {}             # {area id: presence sensor} from Home Structure
+        self.measures: dict[str, dict[str, str]] = {}  # {area id: {measure class: sensor}} from Home Structure
         self.connections: list[dict] | None = None      # connections between rooms (ways through, walls) from Home Structure
         self._hint_unsub: CALLBACK_TYPE | None = None
 
@@ -393,7 +406,7 @@ class LocationManager:
             self._hs_retry()
             self._hs_retry = None
         self.usual = await usual_rooms(self.hass)
-        self.presence = await room_presence(self.hass) if self.usual is not None else {}
+        self.presence, self.measures = await room_sensors(self.hass) if self.usual is not None else ({}, {})
         self.connections = await connections(self.hass) if self.usual is not None else None
         self._watch_hints()
         for uid in self.all_users():

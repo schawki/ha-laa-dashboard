@@ -36,3 +36,24 @@ def build(location: dict, areas: list[dict], entities: list[dict], profile: dict
     room = {"id": room_id, "name": known[room_id]} if room_id in known else None
     used = {e["area_id"] for e in shown} | ({room_id} if room else set())
     return {"location": location, "room": room, "areas": {a: n for a, n in known.items() if a in used}, "entities": shown}
+
+
+def measures(rooms: list[str], entities: list[dict], classes: dict[str, str | None], chosen: dict[str, dict[str, str]] | None,
+             measure_classes: tuple[str, ...], hidden: set[str]) -> dict[str, list[str]]:
+    """{room: [sensor]} for the rooms given, in the order of `measure_classes`.
+
+    `chosen` ({room: {class: sensor}}, Home Structure's choice) gives one sensor per class; None takes every sensor of the room
+    with one of those classes. `entities` are those the viewer may see; a sensor not among them, or hidden, is left out."""
+    seen = {e["entity_id"]: e for e in entities}
+    out: dict[str, list[str]] = {}
+    for r in rooms:
+        if chosen is not None:
+            ids = [chosen.get(r, {}).get(c) for c in measure_classes]
+            ids = [i for i in ids if i and i in seen and i not in hidden]
+        else:
+            ids = sorted((e["entity_id"] for e in entities if e["domain"] == "sensor" and e.get("area_id") == r
+                          and classes.get(e["entity_id"]) in measure_classes and e["entity_id"] not in hidden),
+                         key=lambda i: (measure_classes.index(classes[i]), i))
+        if ids:
+            out[r] = ids
+    return out
