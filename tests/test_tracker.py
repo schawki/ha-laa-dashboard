@@ -374,3 +374,23 @@ async def test_now_rooms_around_and_elsewhere_rule(hass, hass_ws_client, house, 
     assert r["result"]["attached_rooms"] == {house["kitchen"]: [hall.id]} and r["result"]["whole_house"] is True
     assert r["result"]["neighbours"] == {house["kitchen"]: [house["office"]]} and r["result"]["count_walls"] is False
     assert (await call(c, type="laa_dashboard/view"))["result"]["whole_house"] is True
+
+
+async def test_where_is_everyone_follows_the_profile(hass, hass_ws_client, house, hass_admin_user, hass_read_only_user):
+    hass.states.async_set("person.kid", "home", {"user_id": hass_read_only_user.id, "friendly_name": "Kid"})
+    hass.states.async_set("person.boss", "Work", {"user_id": hass_admin_user.id, "friendly_name": "Boss"})
+    await setup_entry(hass, {"profiles": [{"id": "kid", "name": "Kid", "user_ids": [hass_read_only_user.id], "people": "presence"},
+                                          {"id": "other", "name": "Other", "user_ids": []}]})
+    c = await hass_ws_client(hass)
+    await call(c, type="laa_dashboard/subscribe_people")
+    ev = await next_event(c)
+    got = {p["name"]: p for p in ev["people"]}
+    assert ev["level"] == "room" and {"Boss", "Kid"} <= set(got) and got["Kid"]["state"] == "home" and "source" in got["Kid"]
+    await call(c, type="laa_dashboard/subscribe_people", as_profile="kid")
+    ev = await next_event(c)
+    assert ev["level"] == "presence" and all("area_name" not in p and "source" not in p for p in ev["people"])
+    await call(c, type="laa_dashboard/subscribe_people", as_profile="other")
+    assert (await next_event(c)) == {"level": "hidden", "people": []}
+    assert (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]["people"] == "presence"
+    assert (await call(c, type="laa_dashboard/view"))["result"]["people"] == "room"
+    hass.states.async_set("person.boss", "not_home", {"user_id": hass_admin_user.id, "friendly_name": "Boss"})

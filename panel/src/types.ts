@@ -1,6 +1,6 @@
 export interface Profile {
   id: string; name: string; user_ids: string[]; rooms_mode: "all" | "selected"; rooms: string[]; domains_mode: "all" | "selected"; domains: string[];
-  deny_domains: string[]; deny_entities: string[]; allow_entities: string[]; elsewhere?: "always" | "empty" | "never";
+  deny_domains: string[]; deny_entities: string[]; allow_entities: string[]; elsewhere?: "always" | "empty" | "never"; people?: "room" | "presence" | "hidden";
 }
 export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
@@ -15,7 +15,7 @@ export interface Catalog {
 export interface View {
   profile: { id: string; name: string } | null;
   floors: { id: string; name: string | null; rooms: { id: string; name: string; entities: Record<string, { entity_id: string; name: string }[]> }[] }[];
-  other: Record<string, { entity_id: string; name: string }[]>; whole_house?: boolean;
+  other: Record<string, { entity_id: string; name: string }[]>; whole_house?: boolean; people?: "room" | "presence" | "hidden";
 }
 
 // ---- 0.2: location ----
@@ -44,3 +44,9 @@ export interface LocationCatalog {
   room_sources: Pick[]; trackers: Pick[]; charging: Pick[]; entity_sources: Pick[]; home_structure: boolean; entities: { entity_id: string; name: string }[];
   users: { id: string; name: string; person: string | null; proposal: LocationSettings; private_rooms: string[] }[];
 }
+
+export interface PersonLine {
+  entity_id: string; name: string; picture: string | null; state: "home" | "away" | "unknown"; zone: string | null;
+  area_name?: string | null; since?: string | null; source?: string | null; assumed_room?: boolean; activity?: boolean; hint?: boolean;
+}
+export interface People { level: "room" | "presence" | "hidden"; people: PersonLine[]; }

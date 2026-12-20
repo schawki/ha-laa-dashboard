@@ -19,6 +19,11 @@ NOW_NEAR = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": 
             "entities": [{"entity_id": f"light.n_{r}", "domain": "light", "area_id": r} for r in NEAR_ROOMS],
             "group": ["salon", "dressing"], "adjacent": ["bureau"], "floor": ["cuisine"], "elsewhere": "empty",
             "occupied": [], "presence": {"chambre": "binary_sensor.chambre"}, "main_of": {"dressing": ["salon"]}}
+PEOPLE = {"level": "room", "people": [
+    {"entity_id": "person.zayn", "name": "Zayn", "picture": None, "state": "home", "zone": None, "area_name": "Chambre de Zayn",
+     "since": "2026-12-20T09:05:00+00:00", "source": "Montre", "assumed_room": False, "activity": False, "hint": True},
+    {"entity_id": "person.adam", "name": "Adam", "picture": None, "state": "away", "zone": "École", "area_name": None, "since": None,
+     "source": "iPhone", "assumed_room": False, "activity": False, "hint": False}]}
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
@@ -39,7 +44,7 @@ CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [],
 
 HASS = """window.calls=[]; window.subs=[]; const R=%s; window.R=R; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
  window.hass={language:'en',states:R.states,localize:()=>'',callService:async(...a)=>window.calls.push({service:a}),
- connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); return ()=>{};}},
+ connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); if(m.type==='laa_dashboard/subscribe_people') cb(R.people); return ()=>{};}},
  callWS:async(m)=>{window.calls.push(m); if(m.type==='laa_dashboard/location_catalog')return R.lcat;
  if(m.type==='laa_dashboard/view')return R.view; if(m.type==='laa_dashboard/me')return R.me; if(m.type==='laa_dashboard/get_config')return R.cfg;
  if(m.type==='laa_dashboard/catalog')return R.cat; if(m.type==='laa_dashboard/save_config')return m; if(m.type==='lovelace/dashboards/list')return []; return {};}};"""
@@ -54,7 +59,7 @@ def main():
         b = p.chromium.launch(); pg = b.new_page()
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         data = json.dumps({"view": VIEW, "me": {"redirect": True, "dashboard_path": "maison", "is_admin": False}, "cfg": CFG, "cat": CAT,
-                           "now": NOW_HOME, "lcat": LCAT, "states": STATES})
+                           "people": PEOPLE, "now": NOW_HOME, "lcat": LCAT, "states": STATES})
         # strategy + redirect
         pg.route("http://t/", lambda r: r.fulfill(content_type="text/html", body="<home-assistant></home-assistant>"))
         pg.route("http://t/maison", lambda r: r.fulfill(content_type="text/html", body="x"))
@@ -72,6 +77,12 @@ def main():
         check("the Now view holds the live card", cfg["views"][0]["sections"][0]["cards"][0]["type"] == "custom:laa-now-card")
         cfg2 = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false}})}})")
         check("without the whole-home tabs, only 'Now'", [v["title"] for v in cfg2["views"]] == ["Now"])
+        cfg3 = pg.evaluate(f"customElements.get('{ha_name}').generate({{}}, {{...window.hass, callWS: async()=>({{...window.R.view, whole_house:false, people:'presence'}})}})")
+        check("'Where is everyone' right after 'Now' when the profile allows it", [v["title"] for v in cfg3["views"]] == ["Now", "Where is everyone"])
+        pg.evaluate("()=>{const el=document.createElement('laa-people-card'); el.id='ppl'; el.setConfig({}); el.hass=window.hass; document.body.appendChild(el);}")
+        pg.wait_for_selector("#ppl >> text=Chambre de Zayn")
+        txt = pg.evaluate("document.querySelector('#ppl').shadowRoot.textContent")
+        check("people card: room with its hint mark, zone when away, source", "(hint)" in txt and "École" in txt and "Montre" in txt)
         check("tiles for each entity", cfg["views"][1]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
         # the "Now" card
         pg.evaluate("()=>{const c=document.createElement('laa-now-card'); c.setConfig({}); c.hass=window.hass; c.id='now'; document.body.appendChild(c);}")
@@ -130,10 +141,12 @@ def main():
         pg2.locator("laa-dashboard-panel >> details[data-room=salon] .checks").last.locator("label:has-text('Dressing') input").check()
         pg2.locator("laa-dashboard-panel >> text=rooms sharing a wall").click()
         pg2.locator("laa-dashboard-panel >> select:has(option[value=empty])").select_option("empty")
+        pg2.locator("laa-dashboard-panel >> select:has(option[value=presence])").select_option("presence")
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("rooms that go together and the far-rooms rule are saved",
               last.get("attached_rooms") == {"salon": ["dressing"]} and last.get("attached_mode", "manual") == "manual" and last["profiles"][0].get("elsewhere") == "empty")
+        check("the 'Where is everyone' level of the profile is saved", last["profiles"][0].get("people") == "presence")
         check("chosen neighbours and the walls setting are saved", last.get("neighbours") == {"salon": ["dressing"]} and last.get("count_walls") is False)
         check("the 'never in Now' list is saved", [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1].get("now_hidden") == ["light.plug_dnd"])
         # Location tab

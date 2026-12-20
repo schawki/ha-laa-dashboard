@@ -2,6 +2,7 @@
 import type { View } from "./types";
 import { t } from "./i18n";
 import "./now-card";
+import "./people-card";
 
 const tile = (entity: string) => ({ type: "tile", entity });
 
@@ -22,6 +23,9 @@ export function viewToConfig(v: View, lang?: string, title?: string, asProfile?:
   if (keep && Object.keys(v.other).length) views.push({ title: t(lang, "other"), path: "other", type: "sections", max_columns: 4, sections: [section(t(lang, "other"), v.other)] });
   const anything = v.profile !== null || v.floors.length || Object.keys(v.other).length;
   if (!anything) views.push({ title: title || "Maison", path: "empty", type: "sections", max_columns: 1, sections: [{ type: "grid", cards: [{ type: "markdown", content: t(lang, "previewEmpty") }] }] });
+  if (anything && (v.people === "room" || v.people === "presence"))
+    views.unshift({ title: t(lang, "people"), path: "people", icon: "mdi:account-group", type: "sections", max_columns: 2,
+      sections: [{ type: "grid", column_span: 2, cards: [{ type: "custom:laa-people-card", ...(asProfile ? { as_profile: asProfile } : {}) }] }] });
   if (anything) views.unshift(nowView);   // nothing at all to show: no "Now" either
   return { title: title || "Maison", views };
 }

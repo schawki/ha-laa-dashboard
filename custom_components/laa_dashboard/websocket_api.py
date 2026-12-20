@@ -8,9 +8,10 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
 
-from . import guide, location as loc, nearby, now as now_mod, rules, view
+from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
                     OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
                     OPT_NOW_HIDDEN, OPT_PROFILES, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
@@ -145,6 +146,7 @@ def build_view(hass: HomeAssistant, user, as_profile: str | None = None) -> dict
             return {"profile": None, "floors": [], "other": {}}
     out = view.build(floors, areas, entities, profile)
     out["whole_house"] = cfg["whole_house"]
+    out["people"] = "room" if profile is None else profile["people"]
     out["profile"] = {"id": profile["id"], "name": profile["name"]} if profile else None
     return out
 
@@ -161,6 +163,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_save_config)
     websocket_api.async_register_command(hass, ws_catalog)
     websocket_api.async_register_command(hass, ws_subscribe_now)
+    websocket_api.async_register_command(hass, ws_subscribe_people)
     websocket_api.async_register_command(hass, ws_location_catalog)
     websocket_api.async_register_command(hass, ws_locations_state)
 
@@ -291,6 +294,47 @@ async def ws_subscribe_now(hass, connection, msg):
         connection.send_message(websocket_api.event_message(msg["id"], payload))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NOW, send)
+    connection.send_result(msg["id"])
+    send()
+
+
+def build_people(hass: HomeAssistant, level: str) -> dict:
+    manager = _manager(hass)
+    persons = [{"entity_id": s.entity_id, "name": s.name, "picture": s.attributes.get("entity_picture"), "user_id": s.attributes.get("user_id"),
+                "state": s.state, "since": s.last_changed.isoformat()} for s in hass.states.async_all("person")]
+    results = {p["user_id"]: manager.get(p["user_id"]) for p in persons if manager and p["user_id"]}
+    return {"level": level, "people": people_mod.build(persons, results, level)}
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe_people", vol.Optional("as_profile"): str})
+@websocket_api.async_response
+async def ws_subscribe_people(hass, connection, msg):
+    """Where everyone is, cut to what the calling user's profile allows, sent at once and again whenever it changes. Administrators see
+    the rooms, and may preview a profile (`as_profile`). Nothing beyond the allowed level leaves Home Assistant."""
+    user = connection.user
+    if "as_profile" in msg and not user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Only administrators can preview a profile")
+        return
+
+    def level() -> str:
+        if "as_profile" in msg:
+            profile = next((p for p in get_config(hass)["profiles"] if p["id"] == msg["as_profile"]), None)
+            return profile["people"] if profile else "hidden"
+        allowed, profile = profile_of(hass, user)
+        return "hidden" if not allowed else ("room" if profile is None else profile["people"])
+
+    last: dict = {}
+
+    @callback
+    def send(*_args) -> None:
+        payload = build_people(hass, level())
+        if payload != last.get("p"):
+            last["p"] = payload
+            connection.send_message(websocket_api.event_message(msg["id"], payload))
+
+    unsubs = [async_dispatcher_connect(hass, SIGNAL_NOW, send),
+              async_track_state_change_event(hass, [s.entity_id for s in hass.states.async_all("person")], send)]
+    connection.subscriptions[msg["id"]] = lambda: [u() for u in unsubs]
     connection.send_result(msg["id"])
     send()
 

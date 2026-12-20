@@ -35,10 +35,11 @@
 - **« Encore allumé ailleurs »** est un réglage du profil : *toujours*, *seulement là où personne ne se trouve* (une pièce est occupée quand LAA y place quelqu'un ou que son capteur de présence est actif, la pièce principale comptant pour ses pièces rattachées) ou *jamais*. Administrateurs : toujours. Qui est où n'est jamais envoyé, seulement quelles pièces sont occupées, et seulement pour ce réglage.
 - **Les onglets de toute la maison** (un par étage) ne sont plus affichés, sauf si une case du panneau les garde.
 - **0.3.1 :** une pièce peut aller avec plusieurs pièces (une salle de bain et un couloir partagés par deux chambres ; dans la pièce partagée elle-même, elle s'affiche seule). Les **voisines** se choisissent par pièce dans le panneau, ou, pour une pièce sans liste, viennent de Home Structure : les passages et, par défaut, les pièces qui partagent un mur.
+- **0.3.2 — « Où est chacun »** : un onglet juste après « Maintenant », en direct, avec chaque personne de la maison : la pièce ou la zone, depuis quand et d'après quel appareil (une pièce habituelle ou un indice est marqué comme tel). Un réglage du profil dit ce qu'il montre : *la pièce*, *maison ou absent seulement* ou *masqué* (pas d'onglet, le défaut pour un profil). Les administrateurs voient les pièces. Seul ce que le niveau permet sort de Home Assistant.
 ## Installation
 
 1. HACS → dépôt personnalisé → ce dépôt (catégorie *Intégration*), installer, redémarrer.
 2. Paramètres → Appareils et services → ajouter **LAA Dashboard**.
 3. Ouvrir **LAA Dashboard** dans le menu latéral (administrateurs) : créer les profils, affecter les utilisateurs, puis **Créer le tableau de bord** (un tableau de bord ordinaire utilisant la stratégie, visible des non-administrateurs) et enregistrer.
 
-Feuille de route : 0.3 où est chacun, sécurité, onglets permanents (horaires de prière…), situations comme la nuit · 0.4 panneaux permanents et blocs par personne, contenu « absent » choisi selon l'intérêt · 0.5 chacun modifie son propre tableau de bord.
+Feuille de route : 0.3 sécurité, onglets permanents (horaires de prière…), situations comme la nuit · 0.4 panneaux permanents et blocs par personne, contenu « absent » choisi selon l'intérêt · 0.5 chacun modifie son propre tableau de bord.
