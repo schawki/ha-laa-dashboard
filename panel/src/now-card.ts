@@ -60,6 +60,20 @@ class LaaNowCard extends LitElement {
     loadHelpers().then((h) => { this.helpers = h; this.requestUpdate(); }).catch(() => undefined);
   }
 
+  private media = new Map<string, HTMLElement & { hass?: unknown }>();
+
+  /** A playing player as HA's own media card (picture, title, controls); a tap opens its details. */
+  private mediaCard(entity: string) {
+    let el = this.media.get(entity);
+    if (!el && this.helpers) {
+      el = this.helpers.createCardElement({ type: "media-control", entity });
+      this.media.set(entity, el);
+    }
+    if (!el) return this.tile(entity);
+    el.hass = this.hass;
+    return el;
+  }
+
   private tile(entity: string) {
     let el = this.tiles.get(entity);
     if (!el && this.helpers) {
@@ -113,7 +127,11 @@ class LaaNowCard extends LitElement {
       const ess = (e: { domain: string }) => essential.has(e.domain);
       const sorted = (list: typeof here) => [...list.filter(on), ...list.filter((e) => !on(e))];
       const lightsOn = here.filter((e) => e.domain === "light" && on(e)).map((e) => e.entity_id);
-      const rest = here.filter((e) => !ess(e));
+      // a player that plays (or is paused) gets a big card of its own above the controls; the others stay small
+      const playingStates = new Set(["playing", "paused", "buffering"]);
+      const playing = here.filter((e) => e.domain === "media_player" && playingStates.has(states[e.entity_id]?.state ?? ""));
+      const big = new Set(playing.map((e) => e.entity_id));
+      const rest = here.filter((e) => !ess(e) && !big.has(e.entity_id));
       const running = rest.filter(on), others = rest.filter((e) => !on(e));
       const controls = group.map((r) => [r, sorted(here.filter((e) => e.area_id === r && ess(e)))] as const)
         .filter(([r, l]) => l.length || n.measures?.[r]?.length);
@@ -136,7 +154,9 @@ class LaaNowCard extends LitElement {
       });
       const section = (title: Key, key: string, rooms: string[], folded: boolean) =>
         rooms.some((r) => activeIn(r).length) ? html`<h3>${this.tr(title)}</h3>${roomList(key, rooms, folded)}` : nothing;
-      body = html`${controls.length ? html`<h3>${this.tr("controlsHere")}</h3>
+      body = html`${playing.length ? html`<h3>${this.tr("playingHere")}</h3>
+          <div class="players">${playing.map((e) => html`<div>${this.mediaCard(e.entity_id)}</div>`)}</div>` : nothing}
+        ${controls.length ? html`<h3>${this.tr("controlsHere")}</h3>
           ${lightsOn.length >= 2 ? html`<button class="off" @click=${() => this.hass.callService("homeassistant", "turn_off", { entity_id: lightsOn })}>${this.tr("allLightsOff")}</button>` : nothing}
           ${controls.map(([r, list]) => html`${group.length > 1 ? html`<h4>${n.areas[r] ?? r}</h4>` : nothing}
             ${this.measureRow(n.measures?.[r] ?? [])}
@@ -178,6 +198,7 @@ class LaaNowCard extends LitElement {
   }
 
   static styles = css`
+    .players { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin-bottom: 8px }
     .measures { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px }
     .measure { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 16px;
       background: var(--secondary-background-color); font-size: .95em }

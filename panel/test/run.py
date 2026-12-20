@@ -12,6 +12,7 @@ LOC = {"state": "home", "area_id": "salon", "area_name": "Salon", "zone": None, 
 NOW_HOME = {"location": LOC, "room": {"id": "salon", "name": "Salon"}, "areas": {"salon": "Salon", "bureau": "Bureau"},
             "entities": [{"entity_id": f"light.l{i}", "domain": "light", "area_id": "salon"} for i in range(3)]
                         + [{"entity_id": "light.off", "domain": "light", "area_id": "salon"}, {"entity_id": "media_player.tv", "domain": "media_player", "area_id": "salon"},
+                           {"entity_id": "media_player.hp", "domain": "media_player", "area_id": "salon"},
                            {"entity_id": "switch.plug", "domain": "switch", "area_id": "salon"}, {"entity_id": "light.desk", "domain": "light", "area_id": "bureau"}],
             "essential_domains": ["climate", "cover", "fan", "light"]}
 NEAR_ROOMS = {"salon": "Salon", "dressing": "Dressing", "bureau": "Bureau", "cuisine": "Cuisine", "chambre": "Chambre", "garage": "Garage"}
@@ -34,7 +35,8 @@ LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area"
         {"id": "svc", "name": "Mosquitto", "person": None, "proposal": {"mode": "none", "entity_id": None, "devices": [], "stable_seconds": 10,
          "ignore_charging": False, "use_usual_rooms": True}, "private_rooms": []}]}
 STATES = {**{f"light.l{i}": {"state": "on", "attributes": {"friendly_name": f"Lamp {i}"}} for i in range(3)},
-          "light.off": {"state": "off", "attributes": {"friendly_name": "Off lamp"}}, "media_player.tv": {"state": "playing", "attributes": {"friendly_name": "TV"}},
+          "light.off": {"state": "off", "attributes": {"friendly_name": "Off lamp"}}, "media_player.tv": {"state": "on", "attributes": {"friendly_name": "TV"}},
+          "media_player.hp": {"state": "playing", "attributes": {"friendly_name": "HomePod"}},
           "switch.plug": {"state": "off", "attributes": {"friendly_name": "Plug"}}, "light.desk": {"state": "on", "attributes": {"friendly_name": "Desk"}},
           **{f"light.n_{r}": {"state": "off" if r == "dressing" else "on", "attributes": {"friendly_name": r}} for r in NEAR_ROOMS},
           "binary_sensor.chambre": {"state": "on", "attributes": {}},
@@ -44,7 +46,7 @@ CAT = {"users": [{"id": "u1", "name": "Adam", "is_admin": False}], "floors": [],
        {"id": "dressing", "name": "Dressing", "floor_id": None}], "domains": ["camera", "light", "switch"],
        "entities": [{"entity_id": "switch.kettle", "name": "Kettle", "domain": "switch"}, {"entity_id": "light.a", "name": "A", "domain": "light"}]}
 
-HASS = """window.calls=[]; window.subs=[]; const R=%s; window.R=R; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className='tile'; d.textContent=c.entity; return d;}});
+HASS = """window.calls=[]; window.subs=[]; const R=%s; window.R=R; window.loadCardHelpers=async()=>({createCardElement:(c)=>{const d=document.createElement('div'); d.className=c.type==='media-control'?'media-control':'tile'; d.textContent=c.entity; return d;}});
  window.hass={language:'en',states:R.states,localize:()=>'',callService:async(...a)=>window.calls.push({service:a}),
  connection:{subscribeMessage:async(cb,m)=>{window.calls.push(m); window.subs.push(cb); if(m.type==='laa_dashboard/subscribe_now') cb(R.now); if(m.type==='laa_dashboard/locations_state') cb({u1:R.now.location}); if(m.type==='laa_dashboard/subscribe_people') cb(R.people); return ()=>{};}},
  callWS:async(m)=>{window.calls.push(m); if(m.type==='laa_dashboard/location_catalog')return R.lcat;
@@ -119,7 +121,10 @@ def main():
         check("headline names the room", "Salon" in pg.locator("#now .head").inner_text())
         tiles = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.tile')].map(t=>t.textContent)")
         check("the room's lights are always there, on ones first, the off one too", tiles[:4] == ["light.l0", "light.l1", "light.l2", "light.off"])
-        check("a playing TV shows as running", "media_player.tv" in tiles and pg.locator("#now >> text=Running here").count() >= 1)
+        check("a TV that is on (not playing) shows as running, in a small tile", "media_player.tv" in tiles and pg.locator("#now >> text=Running here").count() >= 1)
+        big = pg.evaluate("[...document.querySelector('#now').shadowRoot.querySelectorAll('.players .media-control')].map(t=>t.textContent)")
+        check("a playing player gets a big media card, not a tile", big == ["media_player.hp"] and "media_player.hp" not in tiles
+              and pg.locator("#now >> text=Playing here").count() == 1)
         shadow = "document.querySelector('#now').shadowRoot.textContent"
         check("a light on in another room is under 'Still on elsewhere', not with the room's controls",
               tiles[-1] == "light.desk" and pg.locator("#now >> text=Still on elsewhere").count() == 1 and "Salon" in pg.evaluate(shadow))
