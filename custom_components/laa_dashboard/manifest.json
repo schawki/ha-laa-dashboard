@@ -2,6 +2,7 @@
   "domain": "laa_dashboard",
   "name": "LAA Dashboard",
   "after_dependencies": [
+    "lovelace",
     "recorder"
   ],
   "codeowners": [
