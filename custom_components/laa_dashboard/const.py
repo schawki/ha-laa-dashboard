@@ -25,3 +25,4 @@ ATTACHED_MODES = ("manual", "auto")
 OPT_NEIGHBOURS = "neighbours"           # {area id: [neighbouring area id]} chosen per room; replaces Home Structure for that room
 OPT_COUNT_WALLS = "count_walls"         # with Home Structure, rooms sharing a wall are neighbours too (default: True)
 OPT_TABS = "tabs"                       # tabs added after "Now" (see tabs.py)
+OPT_SECURITY_HIDDEN = "security_hidden" # entities never shown in "Security" (duplicates, devices still being tested)

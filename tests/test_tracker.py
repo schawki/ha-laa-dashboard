@@ -426,3 +426,6 @@ async def test_security_tab_follows_the_profile(hass, hass_ws_client, house, has
     assert [x["entity_id"] for x in (await call(c, type="laa_dashboard/view"))["result"]["security"]["opening"]] == ["binary_sensor.front_door"]
     assert "security" not in (await call(c, type="laa_dashboard/view", as_profile="kid"))["result"]
     assert "opening" in (await call(c, type="laa_dashboard/view", as_profile="adult"))["result"]["security"]
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], security_hidden=["binary_sensor.front_door", "junk"])
+    assert r["result"]["security_hidden"] == ["binary_sensor.front_door"]
+    assert "opening" not in (await call(c, type="laa_dashboard/view"))["result"]["security"]

@@ -33,6 +33,7 @@ const en = {
   essentialHint: "On or off, these types stay at hand in \"Now\" for the room where the person is. Other devices of the room show when they run; in neighbouring rooms, only what runs.",
   hideSwitches: "Hide plugs and switches (recommended)", hideSwitchesHint: "A plug can power something important (network, server, fridge): none is offered for a tap unless listed below. Lights made from a plug are lights and stay visible. This is a display filter: the plugs stay reachable elsewhere in Home Assistant, and through Assist if they are exposed to it.",
   shownSwitches: "Plugs and switches shown", addSwitch: "Add a plug or switch",
+  securityHidden: "Never in \"Security\"", securityHiddenHint: "One entity per line: a duplicate (the same lock seen by two integrations), a device still being tested, an alarm not in use…",
   nowHidden: "Never in \"Now\"", nowHiddenHint: "One entity per line. For what is not a device but looks like one, such as a plug's \"do not disturb\" indicator. The settings of a device (a camera's detection, a motor's direction, a LED…) are already left out.",
   dashboardNeedsHyphen: "Home Assistant needs a hyphen in the address of a new dashboard (for example laa-maison).", dashboardFailed: "The dashboard could not be created:",
   // 0.2: location and "Now"
@@ -98,6 +99,7 @@ const fr: typeof en = {
   essentialHint: "Allumés ou éteints, ces types restent à portée de main dans « Maintenant » pour la pièce où se trouve la personne. Les autres appareils de la pièce apparaissent quand ils fonctionnent ; dans les pièces voisines, seulement ce qui fonctionne.",
   hideSwitches: "Masquer les prises et interrupteurs (recommandé)", hideSwitchesHint: "Une prise peut alimenter quelque chose d'important (réseau, serveur, frigo) : aucune n'est proposée sauf celles listées ci-dessous. Les lumières branchées sur une prise sont des lumières et restent visibles. C'est un filtre d'affichage : les prises restent accessibles ailleurs dans Home Assistant, et par Assist si elles y sont exposées.",
   shownSwitches: "Prises et interrupteurs affichés", addSwitch: "Ajouter une prise ou un interrupteur",
+  securityHidden: "Jamais dans « Sécurité »", securityHiddenHint: "Une entité par ligne : un doublon (la même serrure vue par deux intégrations), un appareil encore en test, une alarme inutilisée…",
   nowHidden: "Jamais dans « Maintenant »", nowHiddenHint: "Une entité par ligne. Pour ce qui n'est pas un appareil mais en a l'air, comme le voyant « ne pas déranger » d'une prise. Les réglages d'un appareil (détection d'une caméra, sens d'un moteur, LED…) sont déjà écartés.",
   dashboardNeedsHyphen: "Home Assistant exige un tiret dans l'adresse d'un nouveau tableau de bord (par exemple laa-maison).", dashboardFailed: "Le tableau de bord n'a pas pu être créé :",
   tabProfiles: "Profils", tabLocation: "Localisation", now: "Maintenant",

@@ -224,6 +224,8 @@ class LaaPanel extends LitElement {
           .checked=${(this.cfg!.shown_switches ?? []).includes(x.entity_id)}
           @change=${(e: Event) => (this.cfg = { ...this.cfg!, shown_switches: this.toggle(this.cfg!.shown_switches ?? [], x.entity_id, (e.target as HTMLInputElement).checked) })} />
           ${x.name} <span class="hint">${x.entity_id}</span></label>`)}</div>` : nothing}
+      <h2>${T("securityHidden")}</h2><p class="hint">${T("securityHiddenHint")}</p>
+      <textarea class="sec-hidden" .value=${(this.cfg.security_hidden ?? []).join("\n")} @change=${(e: Event) => (this.cfg = { ...this.cfg!, security_hidden: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       <h2>${T("nowHidden")}</h2><p class="hint">${T("nowHiddenHint")}</p>
       <textarea .value=${(this.cfg.now_hidden ?? []).join("\n")} @change=${(e: Event) => (this.cfg = { ...this.cfg!, now_hidden: this.lines((e.target as HTMLTextAreaElement).value) })}></textarea>
       <div class="row"><label><input type="checkbox" .checked=${this.cfg.redirect_non_admins} @change=${(e: Event) => (this.cfg = { ...this.cfg!, redirect_non_admins: (e.target as HTMLInputElement).checked })} /> ${T("redirect")}</label></div>

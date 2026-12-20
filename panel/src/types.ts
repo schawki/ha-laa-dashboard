@@ -4,7 +4,7 @@ export interface Profile {
 }
 export interface Config {
   profiles: Profile[]; default_profile_id: string | null; redirect_non_admins: boolean; dashboard_path: string; locations: Record<string, LocationSettings>;
-  now_hidden: string[]; hide_switches: boolean; shown_switches: string[]; essential_domains: string[];
+  now_hidden: string[]; security_hidden: string[]; hide_switches: boolean; shown_switches: string[]; essential_domains: string[];
   attached_mode: "manual" | "auto"; attached_rooms: Record<string, string[]>; whole_house: boolean;
   neighbours: Record<string, string[]>; count_walls: boolean; tabs: Tab[];
 }

@@ -183,6 +183,11 @@ def main():
         last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         tb = (last.get("tabs") or [{}])[0]
         check("an added tab copying a dashboard's view is saved", tb.get("title") == "Prières" and tb.get("dashboard") == "prieres" and tb.get("view") == "p" and tb.get("source") == "view")
+        pg2.locator("laa-dashboard-panel textarea.sec-hidden").fill("lock.cloud\ncamera.dup")
+        pg2.locator("laa-dashboard-panel textarea.sec-hidden").dispatch_event("change")
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        last = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        check("the 'Never in Security' list is saved", last.get("security_hidden") == ["lock.cloud", "camera.dup"])
         check("the 'Security' tab setting of the profile is saved", last["profiles"][0].get("security") == "hidden")
         check("the 'Where is everyone' level of the profile is saved", last["profiles"][0].get("people") == "presence")
         check("chosen neighbours and the walls setting are saved", last.get("neighbours") == {"salon": ["dressing"]} and last.get("count_walls") is False)
