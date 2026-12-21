@@ -24,7 +24,7 @@ export interface View {
 export interface Device { id: string; name: string; room_entity: string | null; trackers: string[]; charging_entity: string | null }
 export interface Activity {
   id: string; name: string; entity_id: string | null; op: "is" | "is_not"; values: string[]; area_id: string | null;
-  confirm_entity: string | null; confirm_values: string[];
+  confirm_entity: string | null; confirm_values: string[]; priority?: "always" | "until_move";
 }
 export interface LocationSettings {
   mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; ignore_charging: boolean; use_usual_rooms: boolean;

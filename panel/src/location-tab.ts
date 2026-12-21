@@ -80,6 +80,9 @@ export class LaaLocationTab extends LitElement {
       <div class="row"><label>${T("activityRoom")} <select @change=${(e: Event) => this.setActivity(user, a.id, { area_id: (e.target as HTMLSelectElement).value || null })}>
           <option value="" ?selected=${!a.area_id}>${T("entityRoom")}</option>
           ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === a.area_id}>${r.name}</option>`)}</select></label></div>
+      <div class="row"><label>${T("activityPriority")} <select class="priority" @change=${(e: Event) => this.setActivity(user, a.id, { priority: (e.target as HTMLSelectElement).value as Activity["priority"] })}>
+          <option value="always" ?selected=${(a.priority ?? "always") === "always"}>${T("priorityAlways")}</option>
+          <option value="until_move" ?selected=${a.priority === "until_move"}>${T("priorityUntilMove")}</option></select></label></div>
       <div class="row"><label>${T("confirmEntity")} <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${a.confirm_entity ?? ""}
           @change=${(e: Event) => this.setActivity(user, a.id, { confirm_entity: input(e).trim() || null })} /></label>
         ${a.confirm_entity ? html`<input type="text" placeholder=${T("confirmValues")} .value=${a.confirm_values.join(", ")}
@@ -160,7 +163,7 @@ export class LaaLocationTab extends LitElement {
       <h3>${T("activities")}</h3><p class="hint">${T("activitiesHint")}</p>
       ${s.activities.map((a) => this.activity(u.id, a))}
       <button class="plain" @click=${() => this.set(u.id, { activities: [...s.activities, { id: uid(), name: "", entity_id: null, op: "is_not", values: [],
-        area_id: null, confirm_entity: null, confirm_values: [] }] })}>+ ${T("addActivity")}</button>
+        area_id: null, confirm_entity: null, confirm_values: [], priority: "always" }] })}>+ ${T("addActivity")}</button>
       ${this.hintsBlock(u.id)}
       ${c.home_structure ? html`<div class="row"><label><input type="checkbox" .checked=${s.use_usual_rooms} @change=${(e: Event) => this.set(u.id, { use_usual_rooms: (e.target as HTMLInputElement).checked })} /> ${T("useUsual")}</label></div>` : nothing}
     </div>`;

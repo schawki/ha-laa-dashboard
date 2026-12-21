@@ -217,7 +217,9 @@ def _values(v) -> list[str]:
 
 
 def normalize_activity(a: dict) -> dict:
-    """{id, name, entity_id, op ("is" / "is_not"), values, area_id (None: the entity's own room), confirm_entity, confirm_values}."""
+    """{id, name, entity_id, op ("is" / "is_not"), values, area_id (None: the entity's own room), confirm_entity, confirm_values,
+    priority}. `priority`: "always" (the activity wins while it lasts) or "until_move" (it counts as a move when it starts: a device
+    that moves to another room, or leaves, after that wins)."""
     def ent(k):
         v = a.get(k)
         return v.strip() if isinstance(v, str) and "." in v else None
@@ -225,7 +227,16 @@ def normalize_activity(a: dict) -> dict:
     return {"id": str(a["id"]), "name": str(a.get("name") or "").strip(), "entity_id": ent("entity_id"),
             "op": "is_not" if a.get("op") == "is_not" else "is", "values": _values(a.get("values")),
             "area_id": area.strip() if isinstance(area, str) and area.strip() else None,
-            "confirm_entity": ent("confirm_entity"), "confirm_values": _values(a.get("confirm_values"))}
+            "confirm_entity": ent("confirm_entity"), "confirm_values": _values(a.get("confirm_values")),
+            "priority": "until_move" if a.get("priority") == "until_move" else "always"}
+
+
+def device_overrides(activity_area: str | None, activity_since: float, device: Value, device_since: float | None) -> bool:
+    """With an "until_move" activity: whether the device that moved last wins over it. It does when it moved after the activity
+    started and says something else: away, or another room it knows (at home without a room is no contradiction)."""
+    if device_since is None or device_since <= activity_since or device.state == UNKNOWN:
+        return False
+    return device.state != HOME or (device.area_id is not None and device.area_id != activity_area)
 
 
 def activity_active(a: dict, state: str | None, confirm_state: str | None) -> bool:

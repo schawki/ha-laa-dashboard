@@ -222,11 +222,13 @@ def main():
         ent = pg2.locator("laa-location-tab input[list=laa-entities]").first
         ent.fill("sensor.ban_now_playing"); ent.dispatch_event("change")
         pg2.locator("laa-location-tab select:has(option[value=is_not])").first.select_option("is_not")
+        pg2.locator("laa-location-tab select.priority").first.select_option("until_move")
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click()
         pg2.wait_for_timeout(200)
         saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         act = saved["locations"]["u1"]["activities"]
         check("an activity is added and saved", len(act) == 1 and act[0]["entity_id"] == "sensor.ban_now_playing" and act[0]["op"] == "is_not")
+        check("its priority is saved", act[0].get("priority") == "until_move")
         pg2.locator("laa-location-tab >> text=Use room hints").first.click()
         check("hints from Home Structure name the private room", pg2.locator("laa-location-tab >> text=Salon").count() >= 1)
         pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click()

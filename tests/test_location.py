@@ -186,3 +186,15 @@ def test_now_leaves_out_device_settings_and_hidden_entities():
             {"entity_id": "light.plug_dnd", "name": "DND", "domain": "light", "area_id": "office", "device_id": "plug"}]
     out = now_mod.build({"state": "home", "area_id": "office"}, AREAS, ents, None, hidden={"light.plug_dnd"})
     assert [e["entity_id"] for e in out["entities"]] == ["light.spots", "switch.plug"]
+
+
+def test_activity_priority_until_a_device_moves():
+    a = loc.normalize_activity({"id": "x", "entity_id": "sensor.psn", "priority": "until_move"})
+    assert a["priority"] == "until_move" and loc.normalize_activity({"id": "y"})["priority"] == "always"
+    living = loc.Value(loc.HOME, area_id="living")
+    assert not loc.device_overrides("living", 100, loc.Value(loc.HOME, area_id="bedroom"), 90)    # moved before the game started
+    assert loc.device_overrides("living", 100, loc.Value(loc.HOME, area_id="bedroom"), 110)       # moved to another room after
+    assert loc.device_overrides("living", 100, loc.Value(loc.AWAY), 110)                          # left home after
+    assert not loc.device_overrides("living", 100, living, 110)                                   # came to the same room
+    assert not loc.device_overrides("living", 100, loc.Value(loc.HOME), 110)                      # home, room unknown
+    assert not loc.device_overrides("living", 100, loc.UNKNOWN_VALUE, 110)

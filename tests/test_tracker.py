@@ -251,6 +251,28 @@ async def test_activity_wins_while_it_lasts(hass, house, hass_admin_user):
     assert loc["area_id"] == house["office"] and loc["activity"] is False
 
 
+async def test_activity_until_a_device_moves(hass, house, hass_admin_user, freezer):
+    """Playing in the kitchen; the phone then moves to the office: the device that moved last wins. A device that moved before the game
+    started does not."""
+    hass.states.async_set("sensor.watch_area", "unknown", {"area_id": None})
+    calc = {**CALC, "stable_seconds": 0, "activities": [{"id": "game", "name": "Playing", "entity_id": "sensor.psn", "op": "is_not",
+                                                        "values": [], "area_id": house["kitchen"], "priority": "until_move"}]}
+    await setup_entry(hass, {"locations": {hass_admin_user.id: calc}})
+    freezer.tick(60)
+    hass.states.async_set("sensor.psn", "Some game")
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]               # the phone moved before: the game wins
+    freezer.tick(60)
+    hass.states.async_set("sensor.phone_area", "Kitchen", {"area_id": house["kitchen"]})
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["activity"] is True                          # to the same room: still the game
+    freezer.tick(60)
+    hass.states.async_set("sensor.phone_area", "Office", {"area_id": house["office"]})
+    await hass.async_block_till_done()
+    got = await _location(hass, hass_admin_user)
+    assert got["area_id"] == house["office"] and got["activity"] is False                       # moved away after: the phone wins
+
+
 async def test_activity_with_a_chosen_room_and_no_device(hass, house, hass_admin_user):
     hass.states.async_set("sensor.lone_game", "Chess")                                         # no registry entry, no room of its own
     await setup_entry(hass, {"locations": {hass_admin_user.id: {"mode": "none", "activities": [

@@ -321,6 +321,10 @@ class LocationManager:
         c = self.settings.get(uid) or loc.normalize_location(None)
         source, since, mode = None, None, c["mode"]
         activity = self._activity(c)
+        if activity is not None and activity[0]["priority"] == "until_move" and mode == loc.MODE_CALCULATED and uid in self._trackers:
+            dv, _did, dts = self._trackers[uid].result()
+            if loc.device_overrides(activity[1], activity[2], dv, dts or None):
+                activity = None                   # a device moved since the activity started: the last that moved wins
         if activity is not None:
             a, area, ts = activity
             value, since, source = loc.Value(loc.HOME, area_id=area), ts, a["name"] or a["entity_id"]
