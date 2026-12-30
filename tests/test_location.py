@@ -198,3 +198,37 @@ def test_activity_priority_until_a_device_moves():
     assert not loc.device_overrides("living", 100, living, 110)                                   # came to the same room
     assert not loc.device_overrides("living", 100, loc.Value(loc.HOME), 110)                      # home, room unknown
     assert not loc.device_overrides("living", 100, loc.UNKNOWN_VALUE, 110)
+
+
+def test_shared_activity_only_for_the_one_person_at_home():
+    s = loc.normalize_shared([{"id": "a", "entity_id": "sensor.psn", "user_ids": ["zoe", "max", "zoe", 3]}, {"id": "a"}, {"name": "no id"}])
+    assert len(s) == 1 and s[0]["user_ids"] == ["max", "zoe"] and s[0]["priority"] == "always"
+    assert loc.only_candidate(["max", "zoe"], {"max": loc.AWAY, "zoe": loc.HOME}) == "zoe"
+    assert loc.only_candidate(["max", "zoe"], {"max": loc.HOME, "zoe": loc.HOME}) is None
+    assert loc.only_candidate(["max", "zoe"], {"max": loc.UNKNOWN, "zoe": loc.HOME}) is None        # may be at home too
+    assert loc.only_candidate(["max", "zoe"], {"max": loc.AWAY, "zoe": loc.AWAY}) is None
+
+
+def test_presence_check_settings():
+    d = loc.normalize_presence_check(None)
+    assert d == {"enabled": False, "source": "manual", "hold_seconds": 120, "empty_minutes": 5, "entities": []}
+    c = loc.normalize_presence_check({"enabled": 1, "source": "x", "hold_seconds": 9999, "empty_minutes": "0",
+                                      "entities": [{"entity_id": "binary_sensor.p"}, {"entity_id": "binary_sensor.p"}, {"entity_id": ""}]})
+    assert c["enabled"] and c["source"] == "manual" and c["hold_seconds"] == 600 and c["empty_minutes"] == 1 and len(c["entities"]) == 1
+
+
+def test_empty_room():
+    assert loc.empty_since([]) is None and loc.empty_since([("unavailable", 5)]) is None                # nothing proves it is empty
+    assert loc.empty_since([("off", 10), ("on", 5)]) is None
+    assert loc.empty_since([("off", 10), ("off", 20), ("unknown", 30)]) == 20
+
+
+def test_a_move_to_an_empty_room_waits():
+    office, bed = H(loc.HOME, area_id="office"), H(loc.HOME, area_id="bed")
+    assert loc.hold_until(office, bed, 1000, 500, 1010, 120) == 1120                                   # nobody seen there
+    assert loc.hold_until(office, bed, 1000, 500, 1120, 120) is None                                   # waited enough
+    assert loc.hold_until(office, bed, 1000, None, 1010, 120) is None                                  # someone seen, or no sensor
+    assert loc.hold_until(office, bed, 1000, 990, 1010, 120) is None                                   # someone was seen just before
+    assert loc.hold_until(office, H(loc.AWAY), 1000, 500, 1010, 120) is None                           # leaving never waits
+    assert loc.hold_until(H(loc.AWAY), bed, 1000, 500, 1010, 120) is None                              # nor coming home
+    assert loc.hold_until(None, bed, 1000, 500, 1010, 120) is None and loc.hold_until(office, bed, 1000, 500, 1010, 0) is None

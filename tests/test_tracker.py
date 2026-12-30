@@ -467,3 +467,106 @@ async def test_security_tab_follows_the_profile(hass, hass_ws_client, house, has
     r = await call(c, type="laa_dashboard/save_config", profiles=[], security_hidden=["binary_sensor.front_door", "junk"])
     assert r["result"]["security_hidden"] == ["binary_sensor.front_door"]
     assert "opening" not in (await call(c, type="laa_dashboard/view"))["result"]["security"]
+
+
+async def _other(hass, name="Zoe", state="not_home"):
+    user = await hass.auth.async_create_user(name)
+    hass.states.async_set(f"person.{name.lower()}", state, {"user_id": user.id})
+    return user
+
+
+async def test_shared_activity(hass, house, hass_admin_user):
+    other = await _other(hass)
+    hass.states.async_set("sensor.psn", "unknown")
+    shared = [{"id": "s", "name": "Console", "entity_id": "sensor.psn", "op": "is_not", "values": ["idle"], "area_id": house["kitchen"],
+               "user_ids": [hass_admin_user.id, other.id]}]
+    await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}, "shared_activities": shared,
+                             "presence_check": {"enabled": True, "entities": [{"entity_id": "binary_sensor.kitchen", "area_id": house["kitchen"]}]}})
+    me = await _location(hass, hass_admin_user)
+    assert me["area_id"] == house["office"] and not me["probable"]
+    hass.states.async_set("sensor.psn", "A game")
+    await hass.async_block_till_done()
+    me = await _location(hass, hass_admin_user)
+    assert me["area_id"] == house["kitchen"] and me["probable"] and me["activity"] and me["source"] == "Console"
+    hass.states.async_set("person.zoe", "home", {"user_id": other.id})                                 # two at home: nobody is guessed
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]
+    assert not (await _location(hass, other))["probable"]
+    for t in ("device_tracker.phone_icloud", "device_tracker.watch_icloud"):                            # I leave: it can only be Zoe
+        hass.states.async_set(t, "not_home")
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["state"] == "away"
+    zoe = await _location(hass, other)
+    assert zoe["area_id"] == house["kitchen"] and zoe["probable"]
+    hass.states.async_set("sensor.psn", "idle")
+    await hass.async_block_till_done()
+    assert not (await _location(hass, other))["probable"]
+
+
+async def test_shared_activity_ignored_in_an_empty_room(hass, house, hass_admin_user, freezer):
+    hass.states.async_set("sensor.psn", "A game")
+    hass.states.async_set("binary_sensor.kitchen", "off")
+    freezer.tick(400)
+    await setup_entry(hass, {"locations": {hass_admin_user.id: CALC},
+                             "shared_activities": [{"id": "s", "entity_id": "sensor.psn", "op": "is_not", "area_id": house["kitchen"], "user_ids": [hass_admin_user.id]}],
+                             "presence_check": {"enabled": True, "entities": [{"entity_id": "binary_sensor.kitchen", "area_id": house["kitchen"]}]}})
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]
+    hass.states.async_set("binary_sensor.kitchen", "on")
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["probable"]
+
+
+@pytest.mark.parametrize("source", ["manual", "home_structure"])
+async def test_presence_check(hass, house, hass_admin_user, freezer, source):
+    hass.states.async_set("binary_sensor.kitchen", "off")
+    if source == "home_structure":
+        async def occupants(call):
+            return {"rooms": {}, "users": []}
+
+        async def sensors(call):
+            return {"rooms": [{"area_id": house["kitchen"], "types": [{"key": "binary_sensor.presence", "primary": "binary_sensor.kitchen"}]}]}
+        hass.services.async_register("home_structure", "get_occupants", occupants, supports_response=SupportsResponse.ONLY)
+        hass.services.async_register("home_structure", "get_room_sensors", sensors, supports_response=SupportsResponse.ONLY)
+    freezer.tick(400)
+    entities = [{"entity_id": "binary_sensor.kitchen", "area_id": house["kitchen"]}] if source == "manual" else []
+    await setup_entry(hass, {"locations": {hass_admin_user.id: CALC}, "presence_check": {"enabled": True, "source": source, "entities": entities}})
+
+    async def wait(seconds):
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        return await _location(hass, hass_admin_user)
+
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": house["kitchen"]})
+    await hass.async_block_till_done()
+    me = await wait(10)
+    assert me["area_id"] == house["office"] and not me["to_check"]                                     # stable, but nobody is seen there: waits
+    me = await wait(130)
+    assert me["area_id"] == house["kitchen"] and me["to_check"]                                        # accepted, and marked
+    hass.states.async_set("binary_sensor.kitchen", "on")
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["to_check"] is False
+    hass.states.async_set("sensor.watch_area", "Office", {"area_id": house["office"]})                  # no sensor there: at once
+    await hass.async_block_till_done()
+    assert (await wait(10))["area_id"] == house["office"]
+    hass.states.async_set("binary_sensor.kitchen", "off")
+    await hass.async_block_till_done()
+    await wait(60)
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": house["kitchen"]})
+    await hass.async_block_till_done()
+    assert (await wait(10))["area_id"] == house["office"]
+    hass.states.async_set("binary_sensor.kitchen", "on")                                               # someone is seen: no more waiting
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]
+
+
+async def test_new_options_saved_and_off_by_default(hass, hass_ws_client, house, hass_admin_user):
+    await setup_entry(hass)
+    c = await hass_ws_client(hass)
+    r = (await call(c, type="laa_dashboard/get_config"))["result"]
+    assert r["shared_activities"] == [] and r["presence_check"]["enabled"] is False
+    r = await call(c, type="laa_dashboard/save_config", profiles=[], shared_activities=[{"id": "s", "entity_id": "sensor.psn", "user_ids": [hass_admin_user.id]}],
+                   presence_check={"enabled": True, "hold_seconds": 60})
+    assert r["result"]["shared_activities"][0]["user_ids"] == [hass_admin_user.id] and r["result"]["presence_check"]["hold_seconds"] == 60
+    r = await call(c, type="laa_dashboard/save_config", profiles=[])                                    # an older panel does not erase them
+    assert r["result"]["presence_check"]["enabled"] and len(r["result"]["shared_activities"]) == 1

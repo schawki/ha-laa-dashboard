@@ -98,7 +98,7 @@ async def connections(hass: HomeAssistant) -> list[dict] | None:
 
 
 class LocationManager:
-    def __init__(self, hass: HomeAssistant, settings: dict[str, dict]) -> None:
+    def __init__(self, hass: HomeAssistant, settings: dict[str, dict], shared: list | None = None, presence_check: dict | None = None) -> None:
         self.hass = hass
         self.settings = {uid: loc.normalize_location(c) for uid, c in settings.items()}
         self.areas: list[dict] = []
@@ -113,6 +113,11 @@ class LocationManager:
         self.measures: dict[str, dict[str, str]] = {}  # {area id: {measure class: sensor}} from Home Structure
         self.connections: list[dict] | None = None      # connections between rooms (ways through, walls) from Home Structure
         self._hint_unsub: CALLBACK_TYPE | None = None
+        self.shared = [a for a in loc.normalize_shared(shared) if a["entity_id"] and a["user_ids"]]
+        self.check = loc.normalize_presence_check(presence_check)
+        self._shown: dict[str, tuple[loc.Value, float | None, str | None]] = {}   # the last location given, kept while a move waits
+        self._holds: dict[str, CALLBACK_TYPE] = {}
+        self._check_unsub: CALLBACK_TYPE | None = None
 
     # ----- life cycle -----
     async def async_start(self) -> None:
@@ -125,13 +130,14 @@ class LocationManager:
                 self._trackers[uid] = await self._async_build_tracker(c)
         persons = {s.entity_id for s in self.hass.states.async_all("person")}
         watched |= persons
+        watched |= {e for a in self.shared for e in (a["entity_id"], a["confirm_entity"]) if e}
         if watched:
             self._unsubs.append(async_track_state_change_event(self.hass, sorted(watched), self._on_state))
         self._unsubs.append(self.hass.bus.async_listen(HS_EVENT, self._on_structure))
         if self.hass.state is not CoreState.running:       # read Home Structure again once everything has started
             self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_structure))
         self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
-        if any(c["hints"]["enabled"] for c in self.settings.values()):   # "nothing has moved for N minutes" happens without any event
+        if self.check["enabled"] or any(c["hints"]["enabled"] for c in self.settings.values()):   # "nothing has moved for N minutes" happens without any event
             self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, timedelta(seconds=60)))
         for uid in self.all_users():
             self._results[uid] = self._compute(uid)
@@ -195,6 +201,12 @@ class LocationManager:
         if self._hint_unsub is not None:
             self._hint_unsub()
             self._hint_unsub = None
+        if self._check_unsub is not None:
+            self._check_unsub()
+            self._check_unsub = None
+        for t in self._holds.values():
+            t()
+        self._holds.clear()
         self._unsubs.clear()
         self._timers.clear()
 
@@ -247,9 +259,12 @@ class LocationManager:
         return device.area_id if device else None
 
     def _activity(self, c: dict) -> tuple[dict, str, float] | None:
+        return self._going_on(c.get("activities", []))
+
+    def _going_on(self, activities: list[dict]) -> tuple[dict, str, float] | None:
         """The activity going on (the one that started last when several are), with its room and start time."""
         best = None
-        for a in c.get("activities", []):
+        for a in activities:
             s = self.hass.states.get(a["entity_id"]) if a["entity_id"] else None
             cs = self.hass.states.get(a["confirm_entity"]) if a["confirm_entity"] else None
             if s is None or not loc.activity_active(a, s.state, cs.state if cs else None):
@@ -288,6 +303,62 @@ class LocationManager:
                 out.append((e.entity_id, area))
         return out
 
+    # ----- presence check -----
+    def check_sensors(self) -> dict[str, list[str]]:
+        """{area id: [presence sensor]} trusted to say that a room is empty; {} when the option is off."""
+        if not self.check["enabled"]:
+            return {}
+        if self.check["source"] == loc.CHECK_HOME_STRUCTURE:
+            return {a: [e] for a, e in self.presence.items()}
+        out: dict[str, list[str]] = {}
+        for e in self.check["entities"]:
+            if area := e["area_id"] or self.entity_area(e["entity_id"]):
+                out.setdefault(area, []).append(e["entity_id"])
+        return out
+
+    def _empty_since(self, area: str | None) -> float | None:
+        states = [self.hass.states.get(e) for e in self.check_sensors().get(area, [])] if area else []
+        return loc.empty_since([(s.state, s.last_changed.timestamp()) for s in states if s])
+
+    def _long_empty(self, area: str | None, now: float) -> bool:
+        since = self._empty_since(area)
+        return since is not None and now - since >= self.check["empty_minutes"] * 60
+
+    def _watch_check(self) -> None:
+        if self._check_unsub is not None:
+            self._check_unsub()
+            self._check_unsub = None
+        ids = sorted({e for sensors in self.check_sensors().values() for e in sensors})
+        if ids:
+            self._check_unsub = async_track_state_change_event(self.hass, ids, self._on_check)
+
+    @callback
+    def _on_check(self, _event: Event | None = None) -> None:
+        for uid in self.all_users():
+            self._publish(uid)
+
+    def _hold(self, uid: str, delay: float | None) -> None:
+        """Looks again when a move that waits has waited enough; None: nothing waits any more."""
+        if (old := self._holds.pop(uid, None)) is not None:
+            old()
+        if delay is None:
+            return
+
+        @callback
+        def fire(_now: Any) -> None:
+            self._holds.pop(uid, None)
+            self._publish(uid)
+
+        self._holds[uid] = async_call_later(self.hass, delay + 0.01, fire)
+
+    # ----- shared activities -----
+    def _shared(self, uid: str, now: float) -> tuple[dict, str, float] | None:
+        """The shared activity that can only be this user's, with its room and start time."""
+        mine = [a for a in self.shared if uid in a["user_ids"]
+                and loc.only_candidate(a["user_ids"], {u: self._own(u)[0].state for u in a["user_ids"]}) == uid]
+        going = self._going_on(mine)
+        return None if going is None or self._long_empty(going[1], now) else going
+
     def _watch_hints(self) -> None:
         if self._hint_unsub is not None:
             self._hint_unsub()
@@ -304,6 +375,8 @@ class LocationManager:
 
     @callback
     def _on_tick(self, _now: Any) -> None:
+        if self.check["enabled"]:                 # a room may have been empty long enough
+            self._on_check()
         for uid, c in self.settings.items():
             if c["hints"]["enabled"]:
                 self._publish(uid)
@@ -317,14 +390,19 @@ class LocationManager:
                 best = (area, eid, s.last_changed)
         return (best[0], best[1]) if best else None
 
-    def _compute(self, uid: str) -> dict:
-        c = self.settings.get(uid) or loc.normalize_location(None)
-        source, since, mode = None, None, c["mode"]
-        activity = self._activity(c)
-        if activity is not None and activity[0]["priority"] == "until_move" and mode == loc.MODE_CALCULATED and uid in self._trackers:
+    def _wins(self, uid: str, c: dict, activity: tuple[dict, str, float] | None) -> tuple[dict, str, float] | None:
+        """The activity, unless it only counts until a device moves and one has moved since it started: the last that moved wins."""
+        if activity is not None and activity[0]["priority"] == "until_move" and c["mode"] == loc.MODE_CALCULATED and uid in self._trackers:
             dv, _did, dts = self._trackers[uid].result()
             if loc.device_overrides(activity[1], activity[2], dv, dts or None):
-                activity = None                   # a device moved since the activity started: the last that moved wins
+                return None
+        return activity
+
+    def _own(self, uid: str) -> tuple[loc.Value, float | None, str | None, bool]:
+        """(value, since, source, own activity) from what belongs to this user alone, before the options of the whole home."""
+        c = self.settings.get(uid) or loc.normalize_location(None)
+        source, since, mode = None, None, c["mode"]
+        activity = self._wins(uid, c, self._activity(c))
         if activity is not None:
             a, area, ts = activity
             value, since, source = loc.Value(loc.HOME, area_id=area), ts, a["name"] or a["entity_id"]
@@ -341,8 +419,26 @@ class LocationManager:
             ps = self.hass.states.get(pid) if pid else None
             if ps and (pv := loc.tracker_value(ps.state)):
                 value, since, source = pv, ps.last_changed.timestamp(), pid
+        return value, since, source, activity is not None
+
+    def _compute(self, uid: str) -> dict:
+        c = self.settings.get(uid) or loc.normalize_location(None)
+        now = dt_util.utcnow().timestamp()
+        value, since, source, active = self._own(uid)
+        probable, wait = False, None
+        if not active and (shared := self._wins(uid, c, self._shared(uid, now))) is not None:
+            a, area, ts = shared
+            value, since, source, active, probable = loc.Value(loc.HOME, area_id=area), ts, a["name"] or a["entity_id"], True, True
+        elif not active and self.check["enabled"]:
+            shown = self._shown.get(uid)
+            until = loc.hold_until(shown[0] if shown else None, value, since, self._empty_since(value.area_id), now, self.check["hold_seconds"])
+            if until is not None:                 # nobody is seen in the new room: keep the last one a little
+                (value, since, source), wait = shown, until - now
+        if self.check["enabled"]:
+            self._hold(uid, wait)
+            self._shown[uid] = (value, since, source)
         hinted = False
-        wanted = activity is None and c["hints"]["enabled"] and loc.hint_wanted(value, since, dt_util.utcnow().timestamp(), c["hints"]["minutes"])
+        wanted = not active and c["hints"]["enabled"] and loc.hint_wanted(value, since, now, c["hints"]["minutes"])
         if wanted and (h := self._hint(uid)) is not None:
             area, eid = h
             st = self.hass.states.get(eid)
@@ -351,12 +447,19 @@ class LocationManager:
         assumed = False
         if c["use_usual_rooms"] and not hinted:
             value, assumed = loc.with_usual_room(value, usual)
+        to_check = not active and not hinted and value.state == loc.HOME and self._long_empty(value.area_id, now)
         return {"state": value.state, "area_id": value.area_id, "area_name": self.area_name(value.area_id), "zone": value.zone,
                 "since": dt_util.utc_from_timestamp(since).isoformat() if since else None, "source": source, "assumed_room": assumed,
-                "mode": mode, "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": activity is not None, "hint": hinted}
+                "mode": c["mode"], "usual_area_ids": usual, "home_structure": self.usual is not None, "activity": active, "hint": hinted,
+                "probable": probable, "to_check": to_check}
 
     # ----- events -----
     def _publish(self, uid: str, force: bool = False) -> None:
+        self._publish_one(uid, force)
+        for other in {u for a in self.shared if uid in a["user_ids"] for u in a["user_ids"]} - {uid}:
+            self._publish_one(other)            # someone coming or leaving decides who a shared activity can be
+
+    def _publish_one(self, uid: str, force: bool = False) -> None:
         new = self._compute(uid)
         if force or new != self._results.get(uid):
             self._results[uid] = new
@@ -379,6 +482,9 @@ class LocationManager:
                         if deadline is not None:
                             self._schedule(uid, deadline - now)
             self._publish(uid)
+        for a in self.shared:
+            if eid in (a["entity_id"], a["confirm_entity"]):
+                self._publish(a["user_ids"][0])   # and, with it, everyone it may be
         if eid.startswith("person."):
             for uid in self.all_users():
                 self._publish(uid)
@@ -413,6 +519,7 @@ class LocationManager:
         self.presence, self.measures = await room_sensors(self.hass) if self.usual is not None else ({}, {})
         self.connections = await connections(self.hass) if self.usual is not None else None
         self._watch_hints()
+        self._watch_check()
         for uid in self.all_users():
             self._publish(uid, force=True)      # the rooms around each person may have changed too
         if self.usual is None and self.hass.config_entries.async_entries(HS_DOMAIN) and attempt < len(HS_RETRY_DELAYS):

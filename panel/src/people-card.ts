@@ -40,7 +40,7 @@ class LaaPeopleCard extends LitElement {
   private where(p: PersonLine) {
     if (p.state === "home") {
       if (!p.area_name) return html`${this.tr("atHome")}${this.data?.level === "room" ? html` <span class="hint">(${this.tr("roomUnknown")})</span>` : nothing}`;
-      const mark = p.activity ? "" : p.hint ? this.tr("hinted") : p.assumed_room ? this.tr("assumed") : "";
+      const mark = p.probable ? this.tr("probable") : p.to_check ? this.tr("toCheck") : p.activity ? "" : p.hint ? this.tr("hinted") : p.assumed_room ? this.tr("assumed") : "";
       return html`<b>${p.area_name}</b>${mark ? html` <span class="hint">(${mark})</span>` : nothing}`;
     }
     if (p.state === "away") return p.zone ? html`<b>${p.zone}</b>` : html`${this.tr("away")}`;

@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import websocket_api as ws
-from .const import DATA_MANAGER, DOMAIN, GLOBAL_FILE, OPT_LOCATIONS, PANEL_FILE, PANEL_PATH, PANEL_URL, SIGNAL_NOW
+from .const import DATA_MANAGER, DOMAIN, GLOBAL_FILE, OPT_LOCATIONS, OPT_PRESENCE_CHECK, OPT_SHARED, PANEL_FILE, PANEL_PATH, PANEL_URL, SIGNAL_NOW
 from .tracker import LocationManager
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -45,7 +45,7 @@ async def _async_start_manager(hass: HomeAssistant, entry: ConfigEntry) -> None:
     data = hass.data.setdefault(DOMAIN, {})
     if (old := data.pop(DATA_MANAGER, None)) is not None:
         old.async_stop()
-    manager = LocationManager(hass, dict(entry.options.get(OPT_LOCATIONS) or {}))
+    manager = LocationManager(hass, dict(entry.options.get(OPT_LOCATIONS) or {}), entry.options.get(OPT_SHARED), entry.options.get(OPT_PRESENCE_CHECK))
     await manager.async_start()
     manager.add_listener(callback(lambda uid: async_dispatcher_send(hass, SIGNAL_NOW, uid)))
     data[DATA_MANAGER] = manager

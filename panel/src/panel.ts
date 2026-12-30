@@ -143,6 +143,9 @@ class LaaPanel extends LitElement {
     if (this.tab === "location") {
       const areas = [...c.areas].sort((a, b) => a.name.localeCompare(b.name));
       return html`${tabs}<laa-location-tab .hass=${this.hass} .locations=${this.cfg.locations ?? {}} .areas=${areas}
+        .shared=${this.cfg.shared_activities ?? []} .check=${this.cfg.presence_check}
+        @shared-changed=${(e: CustomEvent) => (this.cfg = { ...this.cfg!, shared_activities: e.detail })}
+        @check-changed=${(e: CustomEvent) => (this.cfg = { ...this.cfg!, presence_check: e.detail })}
         @locations-changed=${(e: CustomEvent) => (this.cfg = { ...this.cfg!, locations: e.detail })}></laa-location-tab>${saveRow}`;
     }
     return html`

@@ -25,7 +25,11 @@ PEOPLE = {"level": "room", "people": [
     {"entity_id": "person.zayn", "name": "Zayn", "picture": None, "state": "home", "zone": None, "area_name": "Chambre de Zayn",
      "since": "2026-12-20T09:05:00+00:00", "source": "Montre", "assumed_room": False, "activity": False, "hint": True},
     {"entity_id": "person.adam", "name": "Adam", "picture": None, "state": "away", "zone": "École", "area_name": None, "since": None,
-     "source": "iPhone", "assumed_room": False, "activity": False, "hint": False}]}
+     "source": "iPhone", "assumed_room": False, "activity": False, "hint": False},
+    {"entity_id": "person.lea", "name": "Lea", "picture": None, "state": "home", "zone": None, "area_name": "Salon", "since": None,
+     "source": "Console", "assumed_room": False, "activity": True, "hint": False, "probable": True, "to_check": False},
+    {"entity_id": "person.max", "name": "Max", "picture": None, "state": "home", "zone": None, "area_name": "Bureau", "since": None,
+     "source": "iPhone", "assumed_room": False, "activity": False, "hint": False, "probable": False, "to_check": True}]}
 NOW_AWAY = {**NOW_HOME, "location": {**LOC, "state": "away", "area_id": None, "zone": "Gym"}, "room": None}
 LCAT = {"room_sources": [{"entity_id": "sensor.phone_area", "name": "Phone Area", "device": "Phone", "platform": "bermuda"}],
         "trackers": [{"entity_id": "device_tracker.phone", "name": "Phone", "device": "Phone", "platform": "icloud3"}], "charging": [], "entity_sources": [],
@@ -113,6 +117,7 @@ def main():
         pg.evaluate("()=>{const el=document.createElement('laa-people-card'); el.id='ppl'; el.setConfig({}); el.hass=window.hass; document.body.appendChild(el);}")
         pg.wait_for_selector("#ppl >> text=Chambre de Zayn")
         txt = pg.evaluate("document.querySelector('#ppl').shadowRoot.textContent")
+        check("people card: probable and to-check marks", "(probably)" in txt and "(to check: nobody is seen there)" in txt)
         check("people card: room with its hint mark, zone when away, source", "(hint)" in txt and "École" in txt and "Montre" in txt)
         check("tiles for each entity", cfg["views"][1]["sections"][0]["cards"][1] == {"type": "tile", "entity": "light.a"})
         # the "Now" card
@@ -235,6 +240,23 @@ def main():
         pg2.wait_for_timeout(200)
         saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         check("hints are saved", saved["locations"]["u1"]["hints"] == {"enabled": True, "source": "home_structure", "minutes": 30, "entities": []})
+        pg2.locator("laa-location-tab >> text=+ Add a shared account").click()
+        ent = pg2.locator("laa-location-tab .shared input[list=laa-entities]").first
+        ent.fill("sensor.ban_now_playing"); ent.dispatch_event("change")
+        pg2.locator("laa-location-tab .shared input[value=u1]").check()
+        pg2.locator("laa-location-tab >> text=Check locations with presence sensors").click()
+        pg2.locator("laa-location-tab .check >> text=+ Add an entity").click()
+        ent = pg2.locator("laa-location-tab .check input[list=laa-entities]")
+        ent.fill("binary_sensor.salon"); ent.dispatch_event("change")
+        pg2.locator("laa-location-tab .check select").select_option("salon")
+        hold = pg2.locator("laa-location-tab .check input[data-k=hold_seconds]"); hold.fill("0"); hold.dispatch_event("change")
+        pg2.locator("laa-dashboard-panel >> button:text-is('Save')").click(); pg2.wait_for_timeout(200)
+        saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
+        sh = saved["shared_activities"]
+        check("a shared account is saved with its people", len(sh) == 1 and sh[0]["user_ids"] == ["u1"] and sh[0]["entity_id"] == "sensor.ban_now_playing")
+        check("the presence check is saved, a hold of 0 included", saved["presence_check"] == {"enabled": True, "source": "manual", "hold_seconds": 0,
+              "empty_minutes": 5, "entities": [{"entity_id": "binary_sensor.salon", "area_id": "salon"}]})
+        check("the personal settings are kept", len(saved["locations"]["u1"]["activities"]) == 1 and saved["locations"]["u1"]["hints"]["enabled"])
         check("the entity picker lists the entities", pg2.locator("laa-location-tab datalist#laa-entities option").count() == 1)
         sels = pg2.locator("laa-location-tab select")
         sels.nth(sels.count() - 2).select_option("u1")

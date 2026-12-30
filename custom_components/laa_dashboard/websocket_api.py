@@ -14,7 +14,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from . import guide, location as loc, nearby, now as now_mod, people as people_mod, rules, security as security_mod, tabs as tabs_mod, view
 from .const import (ATTACHED_MODES, DATA_MANAGER, DEFAULT_DASHBOARD_PATH, DEFAULT_ESSENTIAL_DOMAINS, DOMAIN, OPT_ATTACHED, OPT_ATTACHED_MODE,
                     OPT_DASHBOARD_PATH, OPT_DEFAULT_PROFILE, OPT_COUNT_WALLS, OPT_ESSENTIAL_DOMAINS, OPT_MEASURES_SOURCE, OPT_TABS, MEASURE_CLASSES, MEASURES_SOURCES, OPT_HIDE_SWITCHES, OPT_NEIGHBOURS, OPT_LOCATIONS, OPT_WHOLE_HOUSE,
-                    OPT_NOW_HIDDEN, OPT_PROFILES, OPT_SECURITY_HIDDEN, OPT_REDIRECT, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
+                    OPT_NOW_HIDDEN, OPT_PROFILES, OPT_SECURITY_HIDDEN, OPT_REDIRECT, OPT_SHARED, OPT_PRESENCE_CHECK, OPT_SHOWN_SWITCHES, SIGNAL_NOW)
 
 
 def _entry(hass: HomeAssistant):
@@ -30,6 +30,7 @@ def get_config(hass: HomeAssistant) -> dict:
     return {"profiles": profiles, "default_profile_id": default if any(p["id"] == default for p in profiles) else None,
             "redirect_non_admins": bool(o.get(OPT_REDIRECT, False)), "dashboard_path": o.get(OPT_DASHBOARD_PATH) or DEFAULT_DASHBOARD_PATH,
             "locations": {uid: loc.normalize_location(c) for uid, c in (o.get(OPT_LOCATIONS) or {}).items()},
+            "shared_activities": loc.normalize_shared(o.get(OPT_SHARED)), "presence_check": loc.normalize_presence_check(o.get(OPT_PRESENCE_CHECK)),
             "now_hidden": sorted({x for x in o.get(OPT_NOW_HIDDEN) or [] if isinstance(x, str) and "." in x}),
             "security_hidden": sorted({x for x in o.get(OPT_SECURITY_HIDDEN) or [] if isinstance(x, str) and "." in x}),
             "hide_switches": bool(o.get(OPT_HIDE_SWITCHES, True)),
@@ -107,7 +108,7 @@ def build_now(hass: HomeAssistant, user_id: str, profile: dict | None, simulate:
     location = dict(manager.get(user_id)) if manager else {"state": loc.UNKNOWN}
     if simulate:
         location.update({"state": simulate.get("state", loc.UNKNOWN), "area_id": simulate.get("area_id"), "zone": simulate.get("zone"),
-                         "assumed_room": False, "simulated": True, "since": None, "source": None})
+                         "assumed_room": False, "probable": False, "to_check": False, "simulated": True, "since": None, "source": None})
         location["area_name"] = manager.area_name(location["area_id"]) if manager else None
     cfg = get_config(hass)
     _floors, areas, entities = shown_entities(hass, cfg)
@@ -217,6 +218,7 @@ async def ws_get_config(hass, connection, msg):
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/save_config", vol.Required("profiles"): [dict],
                                   vol.Optional("default_profile_id"): vol.Any(str, None), vol.Optional("redirect_non_admins"): bool,
                                   vol.Optional("dashboard_path"): str, vol.Optional("locations"): {str: dict},
+                                  vol.Optional("shared_activities"): [dict], vol.Optional("presence_check"): dict,
                                   vol.Optional("now_hidden"): [str], vol.Optional("security_hidden"): [str], vol.Optional("hide_switches"): bool, vol.Optional("shown_switches"): [str],
                                   vol.Optional("essential_domains"): [str], vol.Optional("attached_mode"): vol.In(ATTACHED_MODES),
                                   vol.Optional("attached_rooms"): {str: [str]}, vol.Optional("whole_house"): bool,
@@ -267,6 +269,10 @@ async def ws_save_config(hass, connection, msg):
         options[OPT_SECURITY_HIDDEN] = sorted({x.strip() for x in msg["security_hidden"] if "." in x})
     if "now_hidden" in msg:
         options[OPT_NOW_HIDDEN] = sorted({x.strip() for x in msg["now_hidden"] if "." in x})
+    if "shared_activities" in msg:
+        options[OPT_SHARED] = loc.normalize_shared(msg["shared_activities"])
+    if "presence_check" in msg:
+        options[OPT_PRESENCE_CHECK] = loc.normalize_presence_check(msg["presence_check"])
     if "locations" in msg:
         options[OPT_LOCATIONS] = {uid: c for uid, c in ((u, loc.normalize_location(raw)) for u, raw in msg["locations"].items())
                                   if c["mode"] != loc.MODE_NONE or c["devices"] or c["entity_id"] or c["activities"] or c["hints"]["enabled"]}

@@ -106,7 +106,7 @@ class LaaNowCard extends LitElement {
     const l = this.now?.location;
     if (!l) return this.tr("noAccess");
     const since = l.since ? ` · ${this.tr("since")} ${new Date(l.since).toLocaleTimeString(this.hass?.language, { hour: "2-digit", minute: "2-digit" })}` : "";
-    if (l.state === "home" && this.now!.room) return html`${this.tr("youAreIn")} <b>${this.now!.room.name}</b>${l.assumed_room ? html` <span class="hint">(${this.tr("assumed")})</span>` : nothing}${since}`;
+    if (l.state === "home" && this.now!.room) return html`${this.tr("youAreIn")} <b>${this.now!.room.name}</b>${l.probable || l.to_check || l.assumed_room ? html` <span class="hint">(${this.tr(l.probable ? "probable" : l.to_check ? "toCheck" : "assumed")})</span>` : nothing}${since}`;
     if (l.state === "home") return html`${this.tr("youAreHome")} <span class="hint">(${this.tr("roomUnknown")})</span>${since}`;
     if (l.state === "away") return html`${this.tr("youAreAway")}${l.zone ? html` · <b>${l.zone}</b>` : nothing}${since}`;
     return this.tr("locUnknown");

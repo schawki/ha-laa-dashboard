@@ -1,17 +1,20 @@
 // Administrators' panel, "Location" tab: how each person is located (guided), their live location, and a preview of their "Now" section.
 import { LitElement, html, css, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { Activity, Device, Location, LocationCatalog, LocationSettings, Now, Pick } from "./types";
+import type { Activity, Device, Location, LocationCatalog, LocationSettings, Now, Pick, PresenceCheck, SharedActivity } from "./types";
 import { t, type Key } from "./i18n";
 import { isActive } from "./now-card";
 
 const EMPTY: LocationSettings = { mode: "none", entity_id: null, devices: [], stable_seconds: 10, ignore_charging: false, use_usual_rooms: true, activities: [],
   hints: { enabled: false, source: "home_structure", minutes: 30, entities: [] } };
+const NO_CHECK: PresenceCheck = { enabled: false, source: "manual", hold_seconds: 120, empty_minutes: 5, entities: [] };
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 export class LaaLocationTab extends LitElement {
   @property({ attribute: false }) hass: any;
   @property({ attribute: false }) locations: Record<string, LocationSettings> = {};
+  @property({ attribute: false }) shared: SharedActivity[] = [];
+  @property({ attribute: false }) check?: PresenceCheck;
   @property({ attribute: false }) areas: { id: string; name: string }[] = [];
   @state() private cat?: LocationCatalog;
   @state() private live: Record<string, Location> = {};
@@ -40,6 +43,55 @@ export class LaaLocationTab extends LitElement {
   }
   private csv(v: string) { return v.split(",").map((x) => x.trim()).filter(Boolean); }
 
+  /** A list of entities, each with its room (the entity's own unless one is chosen). */
+  private entityRooms(list: { entity_id: string; area_id: string | null }[], change: (l: { entity_id: string; area_id: string | null }[]) => void) {
+    const T = this.tr;
+    return html`${list.map((e, i) => html`<div class="row">
+        <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${e.entity_id}
+          @change=${(ev: Event) => change(list.map((x, j) => (j === i ? { ...x, entity_id: (ev.target as HTMLInputElement).value.trim() } : x)))} />
+        <select @change=${(ev: Event) => change(list.map((x, j) => (j === i ? { ...x, area_id: (ev.target as HTMLSelectElement).value || null } : x)))}>
+          <option value="" ?selected=${!e.area_id}>${T("entityRoom")}</option>
+          ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === e.area_id}>${r.name}</option>`)}</select>
+        <button class="plain" @click=${() => change(list.filter((_x, j) => j !== i))}>${T("remove")}</button></div>`)}
+      <button class="plain" @click=${() => change([...list, { entity_id: "", area_id: null }])}>+ ${T("addHint")}</button>`;
+  }
+
+  private setShared(list: SharedActivity[]) {
+    this.shared = list;
+    this.dispatchEvent(new CustomEvent("shared-changed", { detail: list }));
+  }
+
+  private sharedBlock() {
+    const T = this.tr, list = this.shared;
+    const people = this.cat!.users.filter((u) => u.person || list.some((a) => a.user_ids.includes(u.id)));
+    const patch = (id: string, p: Partial<SharedActivity>) => this.setShared(list.map((a) => (a.id === id ? { ...a, ...p } : a)));
+    return html`<h2>${T("shared")}</h2><p class="hint">${T("sharedHint")}</p>
+      ${list.map((a) => html`<div class="card shared">${this.activityForm(a, (p) => patch(a.id, p), () => this.setShared(list.filter((x) => x.id !== a.id)),
+        html`<div class="row"><span>${T("sharedPeople")}</span>${people.map((u) => html`<label><input type="checkbox" value=${u.id} .checked=${a.user_ids.includes(u.id)}
+          @change=${(e: Event) => patch(a.id, { user_ids: (e.target as HTMLInputElement).checked ? [...a.user_ids, u.id] : a.user_ids.filter((x) => x !== u.id) })} /> ${u.name}</label>`)}</div>`)}</div>`)}
+      <button class="plain" @click=${() => this.setShared([...list, { id: uid(), name: "", entity_id: null, op: "is_not", values: [], area_id: null, confirm_entity: null,
+        confirm_values: [], priority: "always", user_ids: [] }])}>+ ${T("addShared")}</button>`;
+  }
+
+  private checkBlock() {
+    const T = this.tr, c = { ...NO_CHECK, ...(this.check ?? {}) };
+    const set = (p: Partial<PresenceCheck>) => {
+      this.check = { ...c, ...p };
+      this.dispatchEvent(new CustomEvent("check-changed", { detail: this.check }));
+    };
+    const num = (k: "hold_seconds" | "empty_minutes", min: number, max: number) => html`<input type="number" min=${min} max=${max} data-k=${k} .value=${String(c[k])}
+      @change=${(e: Event) => { const v = parseInt((e.target as HTMLInputElement).value, 10); set({ [k]: Number.isNaN(v) ? NO_CHECK[k] : v }); }} />`;
+    return html`<h2>${T("check")}</h2><p class="hint">${T("checkHint")}</p><div class="card check">
+      <div class="row"><label><input type="checkbox" .checked=${c.enabled} @change=${(e: Event) => set({ enabled: (e.target as HTMLInputElement).checked })} /> ${T("checkOn")}</label></div>
+      ${c.enabled ? html`
+        <div class="row"><label><input type="radio" name="check-src" .checked=${c.source === "manual"} @change=${() => set({ source: "manual" })} /> ${T("checkManual")}</label></div>
+        ${c.source === "manual" ? this.entityRooms(c.entities, (entities) => set({ entities })) : nothing}
+        <div class="row"><label><input type="radio" name="check-src" .checked=${c.source === "home_structure"} ?disabled=${!this.cat!.home_structure}
+          @change=${() => set({ source: "home_structure" })} /> ${T("checkHs")}</label></div>
+        <div class="row"><label>${T("checkHold")} ${num("hold_seconds", 0, 600)}</label></div>
+        <div class="row"><label>${T("checkEmpty")} ${num("empty_minutes", 1, 1440)}</label></div>` : nothing}</div>`;
+  }
+
   private hintsBlock(user: string) {
     const T = this.tr, s = this.settings(user), h = s.hints;
     const setH = (patch: Partial<LocationSettings["hints"]>) => this.set(user, { hints: { ...h, ...patch } });
@@ -53,40 +105,37 @@ export class LaaLocationTab extends LitElement {
             return rooms.length ? rooms.map((r) => this.areas.find((a) => a.id === r)?.name ?? r).join(", ") : T("hintsNoRoom");
           })()}</span>` : nothing}</div>
         <div class="row"><label><input type="radio" name=${"hs-" + user} .checked=${h.source === "manual"} @change=${() => setH({ source: "manual" })} /> ${T("hintsManual")}</label></div>
-        ${h.source === "manual" ? html`${h.entities.map((e, i) => html`<div class="row">
-            <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${e.entity_id}
-              @change=${(ev: Event) => setH({ entities: h.entities.map((x, j) => (j === i ? { ...x, entity_id: (ev.target as HTMLInputElement).value.trim() } : x)) })} />
-            <select @change=${(ev: Event) => setH({ entities: h.entities.map((x, j) => (j === i ? { ...x, area_id: (ev.target as HTMLSelectElement).value || null } : x)) })}>
-              <option value="" ?selected=${!e.area_id}>${T("entityRoom")}</option>
-              ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === e.area_id}>${r.name}</option>`)}</select>
-            <button class="plain" @click=${() => setH({ entities: h.entities.filter((_x, j) => j !== i) })}>${T("remove")}</button></div>`)}
-          <button class="plain" @click=${() => setH({ entities: [...h.entities, { entity_id: "", area_id: null }] })}>+ ${T("addHint")}</button>` : nothing}
+        ${h.source === "manual" ? this.entityRooms(h.entities, (entities) => setH({ entities })) : nothing}
         <div class="row"><label>${T("hintsMinutes")} <input type="number" min="1" max="1440" .value=${String(h.minutes)}
           @change=${(e: Event) => setH({ minutes: Number((e.target as HTMLInputElement).value) || 30 })} /></label></div>` : nothing}`;
   }
 
   private activity(user: string, a: Activity) {
-    const T = this.tr, s = this.settings(user);
+    return this.activityForm(a, (p) => this.setActivity(user, a.id, p), () => this.set(user, { activities: this.settings(user).activities.filter((x) => x.id !== a.id) }));
+  }
+
+  private activityForm(a: Activity, change: (p: Partial<Activity>) => void, remove: () => void, extra: unknown = nothing) {
+    const T = this.tr;
     const input = (e: Event) => (e.target as HTMLInputElement).value;
-    return html`<div class="device">
-      <div class="row"><label>${T("activityName")} <input type="text" .value=${a.name} @input=${(e: Event) => this.setActivity(user, a.id, { name: input(e) })} /></label>
-        <button class="plain" @click=${() => this.set(user, { activities: s.activities.filter((x) => x.id !== a.id) })}>${T("remove")}</button></div>
+    return html`<div class="device">${extra}
+      <div class="row"><label>${T("activityName")} <input type="text" .value=${a.name} @input=${(e: Event) => change({ name: input(e) })} /></label>
+        <button class="plain" @click=${remove}>${T("remove")}</button></div>
       <div class="row"><label>${T("activityEntity")} <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${a.entity_id ?? ""}
-          @change=${(e: Event) => this.setActivity(user, a.id, { entity_id: input(e).trim() || null })} /></label>
+          @change=${(e: Event) => change({ entity_id: input(e).trim() || null })} /></label>
         <span class="hint">${a.entity_id ? this.hass.states[a.entity_id]?.state ?? "" : ""}</span></div>
-      <div class="row"><select @change=${(e: Event) => this.setActivity(user, a.id, { op: (e.target as HTMLSelectElement).value as Activity["op"] })}>
+      <div class="row"><select @change=${(e: Event) => change({ op: (e.target as HTMLSelectElement).value as Activity["op"] })}>
           <option value="is" ?selected=${a.op === "is"}>${T("opIs")}</option><option value="is_not" ?selected=${a.op === "is_not"}>${T("opIsNot")}</option></select>
-        <input type="text" placeholder=${T("activityValues")} .value=${a.values.join(", ")} @change=${(e: Event) => this.setActivity(user, a.id, { values: this.csv(input(e)) })} /></div>
-      <div class="row"><label>${T("activityRoom")} <select @change=${(e: Event) => this.setActivity(user, a.id, { area_id: (e.target as HTMLSelectElement).value || null })}>
+        <input type="text" placeholder=${T("activityValues")} .value=${a.values.join(", ")} @change=${(e: Event) => change({ values: this.csv(input(e)) })} /></div>
+      <div class="row"><label>${T("activityRoom")} <select @change=${(e: Event) => change({ area_id: (e.target as HTMLSelectElement).value || null })}>
           <option value="" ?selected=${!a.area_id}>${T("entityRoom")}</option>
           ${this.areas.map((r) => html`<option value=${r.id} ?selected=${r.id === a.area_id}>${r.name}</option>`)}</select></label></div>
-      <div class="row"><label>${T("activityPriority")} <select class="priority" @change=${(e: Event) => this.setActivity(user, a.id, { priority: (e.target as HTMLSelectElement).value as Activity["priority"] })}>
+      <div class="row"><label>${T("activityPriority")} <select class="priority" @change=${(e: Event) => change({ priority: (e.target as HTMLSelectElement).value as Activity["priority"] })}>
           <option value="always" ?selected=${(a.priority ?? "always") === "always"}>${T("priorityAlways")}</option>
           <option value="until_move" ?selected=${a.priority === "until_move"}>${T("priorityUntilMove")}</option></select></label></div>
       <div class="row"><label>${T("confirmEntity")} <input type="text" list="laa-entities" placeholder=${T("entityPick")} .value=${a.confirm_entity ?? ""}
-          @change=${(e: Event) => this.setActivity(user, a.id, { confirm_entity: input(e).trim() || null })} /></label>
+          @change=${(e: Event) => change({ confirm_entity: input(e).trim() || null })} /></label>
         ${a.confirm_entity ? html`<input type="text" placeholder=${T("confirmValues")} .value=${a.confirm_values.join(", ")}
-          @change=${(e: Event) => this.setActivity(user, a.id, { confirm_values: this.csv(input(e)) })} />` : nothing}</div>
+          @change=${(e: Event) => change({ confirm_values: this.csv(input(e)) })} />` : nothing}</div>
     </div>`;
   }
   private set(user: string, patch: Partial<LocationSettings>) {
@@ -116,7 +165,7 @@ export class LaaLocationTab extends LitElement {
     if (!l) return "";
     const T = this.tr;
     let s = l.state === "home" ? T("stHome") : l.state === "away" ? T("stAway") : T("stUnknown");
-    if (l.state === "home") s += ` · ${l.area_name ? `${T("inRoom")} ${l.area_name}${l.assumed_room ? ` (${T("assumed")})` : ""}${l.hint ? ` (${T("hint")})` : ""}` : T("roomUnknown")}`;
+    if (l.state === "home") s += ` · ${l.area_name ? `${T("inRoom")} ${l.area_name}${l.assumed_room ? ` (${T("assumed")})` : ""}${l.hint ? ` (${T("hint")})` : ""}${l.probable ? ` (${T("probable")})` : ""}${l.to_check ? ` (${T("toCheck")})` : ""}` : T("roomUnknown")}`;
     if (l.state === "away" && l.zone) s += ` · ${l.zone}`;
     if (l.source) s += ` · ${T("from")} ${l.source}`;
     if (l.since) s += ` · ${T("since")} ${new Date(l.since).toLocaleTimeString(this.hass?.language, { hour: "2-digit", minute: "2-digit" })}`;
@@ -203,6 +252,7 @@ export class LaaLocationTab extends LitElement {
       ${others.length ? html`<details ?open=${others.some((u) => this.settings(u.id).mode !== "none")}>
         <summary>${T("otherAccounts")} (${others.length})</summary><p class="hint">${T("otherAccountsHint")}</p>
         ${others.map((u) => this.user(u))}</details>` : nothing}
+      ${this.sharedBlock()}${this.checkBlock()}
       <h2>${T("previewNow")}</h2>
       <div class="row"><select @change=${(e: Event) => { this.previewUser = (e.target as HTMLSelectElement).value; this.previewNow(); }}>
           <option value="">${T("chooseUser")}</option>${this.cat.users.map((u) => html`<option value=${u.id} ?selected=${u.id === this.previewUser}>${u.name}</option>`)}</select>

@@ -20,14 +20,16 @@ def build(persons: list[dict], results: dict[str, dict], level: str) -> list[dic
         if r and r.get("state") in (HOME, AWAY):
             state, zone = r["state"], r.get("zone")
             line = {"area_name": r.get("area_name"), "since": r.get("since"), "source": r.get("source"),
-                    "assumed_room": bool(r.get("assumed_room")), "activity": bool(r.get("activity")), "hint": bool(r.get("hint"))}
+                    "assumed_room": bool(r.get("assumed_room")), "activity": bool(r.get("activity")), "hint": bool(r.get("hint")),
+                    "probable": bool(r.get("probable")), "to_check": bool(r.get("to_check"))}
         else:
             raw = p.get("state")
             if raw in (None, "unknown", "unavailable"):
                 state, zone = "unknown", None
             else:
                 state, zone = (HOME, None) if raw == "home" else (AWAY, None if raw == "not_home" else raw)
-            line = {"area_name": None, "since": p.get("since"), "source": None, "assumed_room": False, "activity": False, "hint": False}
+            line = {"area_name": None, "since": p.get("since"), "source": None, "assumed_room": False, "activity": False, "hint": False,
+                    "probable": False, "to_check": False}
         item = {"entity_id": p["entity_id"], "name": p.get("name") or p["entity_id"], "picture": p.get("picture"), "state": state, "zone": zone}
         if level == "room":
             item.update(line)

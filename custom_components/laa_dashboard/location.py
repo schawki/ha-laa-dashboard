@@ -22,7 +22,13 @@ Room hints come last and only as a hint: a presence sensor or a media player of 
 says someone may be there, not who. It is used only when the room is unknown or the devices have not moved for a while, and is shown as such.
 
 Activities come before all of that: an activity is an entity whose state says the person is busy somewhere precise (playing on the console of
-the living room, for example). While one is going on, the person is in its room; when it ends, the rules above apply again."""
+the living room, for example). While one is going on, the person is in its room; when it ends, the rules above apply again.
+
+Two options for the whole home (both off until set up):
+  * *Shared activities*: an activity on an account several people use. It places someone only when exactly one of the people it may be is at home
+    (the others being known to be away), and the result is marked as probable. Someone's own activity wins over it.
+  * *Presence check*: rooms with a presence sensor one trusts. A move to such a room while its sensors see nobody waits a little (`hold_seconds`),
+    a shared activity in a room empty for `empty_minutes` is ignored, and a person placed in a room empty for that long is marked "to check"."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -229,6 +235,74 @@ def normalize_activity(a: dict) -> dict:
             "area_id": area.strip() if isinstance(area, str) and area.strip() else None,
             "confirm_entity": ent("confirm_entity"), "confirm_values": _values(a.get("confirm_values")),
             "priority": "until_move" if a.get("priority") == "until_move" else "always"}
+
+
+def normalize_shared(items: list | None) -> list[dict]:
+    """Activities on an account several people use: a normal activity plus `user_ids`, the people it may be."""
+    out, seen = [], set()
+    for a in items or []:
+        if not isinstance(a, dict) or not a.get("id") or str(a["id"]) in seen:
+            continue
+        seen.add(str(a["id"]))
+        out.append({**normalize_activity(a), "user_ids": sorted({u for u in a.get("user_ids") or [] if isinstance(u, str) and u})})
+    return out
+
+
+def only_candidate(user_ids: list[str], states: dict[str, str]) -> str | None:
+    """The one person a shared activity can be: at home, all the others being away. None as soon as there is a doubt (two at home, or
+    someone whose location is unknown and who may be at home)."""
+    home = [u for u in user_ids if states.get(u) == HOME]
+    unknown = [u for u in user_ids if states.get(u) not in (HOME, AWAY)]
+    return home[0] if len(home) == 1 and not unknown else None
+
+
+CHECK_HOME_STRUCTURE, CHECK_MANUAL = "home_structure", "manual"
+DEFAULT_HOLD_SECONDS, DEFAULT_EMPTY_MINUTES = 120, 5
+JUST_SEEN_SECONDS = 30      # a room whose sensor stopped seeing someone this shortly before a move does not contradict it
+
+
+def _bounded(v, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _sensor_list(items) -> list[dict]:
+    out, seen = [], set()
+    for e in items or []:
+        eid = e.get("entity_id") if isinstance(e, dict) else None
+        if isinstance(eid, str) and "." in eid and eid.strip() not in seen:
+            seen.add(eid.strip())
+            area = e.get("area_id")
+            out.append({"entity_id": eid.strip(), "area_id": area.strip() if isinstance(area, str) and area.strip() else None})
+    return out
+
+
+def normalize_presence_check(c: dict | None) -> dict:
+    c = c or {}
+    return {"enabled": bool(c.get("enabled", False)), "source": CHECK_HOME_STRUCTURE if c.get("source") == CHECK_HOME_STRUCTURE else CHECK_MANUAL,
+            "hold_seconds": _bounded(c.get("hold_seconds"), DEFAULT_HOLD_SECONDS, 0, 600),
+            "empty_minutes": _bounded(c.get("empty_minutes"), DEFAULT_EMPTY_MINUTES, 1, 1440), "entities": _sensor_list(c.get("entities"))}
+
+
+def empty_since(readings: list[tuple[str | None, float]]) -> float | None:
+    """[(state, last_changed)] of the presence sensors of a room -> since when none of them sees anyone. None when one sees someone, or
+    when none of them can tell (unavailable sensors prove nothing)."""
+    usable = [(s.casefold(), ts) for s, ts in readings if s is not None and s.casefold() in ("on", "off")]
+    if not usable or any(s == "on" for s, _ts in usable):
+        return None
+    return max(ts for _s, ts in usable)
+
+
+def hold_until(shown: Value | None, new: Value, moved_at: float | None, room_empty_since: float | None, now: float, hold_seconds: float) -> float | None:
+    """Whether a move from one room to another must wait because nobody is seen in the new room: the time until which it waits, or None."""
+    if shown is None or shown.state != HOME or shown.area_id is None or new.state != HOME or new.area_id in (None, shown.area_id):
+        return None
+    if room_empty_since is None or moved_at is None or room_empty_since > moved_at - JUST_SEEN_SECONDS:
+        return None
+    until = moved_at + hold_seconds
+    return until if now < until else None
 
 
 def device_overrides(activity_area: str | None, activity_since: float, device: Value, device_since: float | None) -> bool:
