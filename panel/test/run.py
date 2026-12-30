@@ -244,6 +244,9 @@ def main():
         ent = pg2.locator("laa-location-tab .shared input[list=laa-entities]").first
         ent.fill("sensor.ban_now_playing"); ent.dispatch_event("change")
         pg2.locator("laa-location-tab .shared input[value=u1]").check()
+        pg2.locator("laa-location-tab .shared select.owner").select_option("u1")
+        out = pg2.locator("laa-location-tab .shared input.outage"); out.fill("0"); out.dispatch_event("change")
+        st = pg2.locator("laa-location-tab input.stale").first; st.fill("12"); st.dispatch_event("change")
         pg2.locator("laa-location-tab >> text=Check locations with presence sensors").click()
         pg2.locator("laa-location-tab .check >> text=+ Add an entity").click()
         ent = pg2.locator("laa-location-tab .check input[list=laa-entities]")
@@ -254,6 +257,8 @@ def main():
         saved = [c for c in pg2.evaluate("window.calls") if c.get("type") == "laa_dashboard/save_config"][-1]
         sh = saved["shared_activities"]
         check("a shared account is saved with its people", len(sh) == 1 and sh[0]["user_ids"] == ["u1"] and sh[0]["entity_id"] == "sensor.ban_now_playing")
+        check("its owner and its outage (0 included) are saved", sh[0].get("owner_id") == "u1" and sh[0].get("outage_seconds") == 0)
+        check("the hours before a still device is no longer trusted are saved", saved["locations"]["u1"].get("stale_hours") == 12)
         check("the presence check is saved, a hold of 0 included", saved["presence_check"] == {"enabled": True, "source": "manual", "hold_seconds": 0,
               "empty_minutes": 5, "entities": [{"entity_id": "binary_sensor.salon", "area_id": "salon"}]})
         check("the personal settings are kept", len(saved["locations"]["u1"]["activities"]) == 1 and saved["locations"]["u1"]["hints"]["enabled"])

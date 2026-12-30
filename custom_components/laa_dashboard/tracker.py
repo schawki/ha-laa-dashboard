@@ -118,11 +118,15 @@ class LocationManager:
         self._shown: dict[str, tuple[loc.Value, float | None, str | None]] = {}   # the last location given, kept while a move waits
         self._holds: dict[str, CALLBACK_TYPE] = {}
         self._check_unsub: CALLBACK_TYPE | None = None
+        self._readings: dict[str, loc.ActivityReading] = {}    # what the entities of the activities say, through short outages
+        self._outages: dict[str, list[CALLBACK_TYPE]] = {}
+        self._started_unsub: CALLBACK_TYPE | None = None
 
     # ----- life cycle -----
     async def async_start(self) -> None:
         self.areas = area_list(self.hass)
         await self._async_read_structure(0)
+        self._read_activities()
         watched: set[str] = set()
         for uid, c in self.settings.items():
             watched |= loc.watched_entities(c)
@@ -133,11 +137,12 @@ class LocationManager:
         watched |= {e for a in self.shared for e in (a["entity_id"], a["confirm_entity"]) if e}
         if watched:
             self._unsubs.append(async_track_state_change_event(self.hass, sorted(watched), self._on_state))
+        self._read_activities()                            # what changed while the history was read
         self._unsubs.append(self.hass.bus.async_listen(HS_EVENT, self._on_structure))
         if self.hass.state is not CoreState.running:       # read Home Structure again once everything has started
-            self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_structure))
+            self._started_unsub = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_started)
         self._unsubs.append(self.hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_areas))
-        if self.check["enabled"] or any(c["hints"]["enabled"] for c in self.settings.values()):   # "nothing has moved for N minutes" happens without any event
+        if self.check["enabled"] or any(c["hints"]["enabled"] or c["stale_hours"] for c in self.settings.values()):   # "nothing has moved for N minutes" happens without any event
             self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, timedelta(seconds=60)))
         for uid in self.all_users():
             self._results[uid] = self._compute(uid)
@@ -207,6 +212,11 @@ class LocationManager:
         for t in self._holds.values():
             t()
         self._holds.clear()
+        for eid in list(self._outages):
+            self._end_outage(eid)
+        if self._started_unsub is not None:
+            self._started_unsub()
+            self._started_unsub = None
         self._unsubs.clear()
         self._timers.clear()
 
@@ -261,19 +271,50 @@ class LocationManager:
     def _activity(self, c: dict) -> tuple[dict, str, float] | None:
         return self._going_on(c.get("activities", []))
 
+    def _activity_outages(self) -> dict[str, set[int]]:
+        """{entity of an activity: the outages it may have}, over every activity that uses it."""
+        out: dict[str, set[int]] = {}
+        for a in [*self.shared, *(a for c in self.settings.values() for a in c["activities"])]:
+            for e in (a["entity_id"], a["confirm_entity"]):
+                if e:
+                    out.setdefault(e, set()).add(a["outage_seconds"])
+        return out
+
+    def _read_activities(self) -> None:
+        for eid in self._activity_outages():
+            self._follow_activity(eid, self.hass.states.get(eid))
+
+    def _end_outage(self, eid: str) -> None:
+        for u in self._outages.pop(eid, []):
+            u()
+
+    def _follow_activity(self, eid: str, state: State | None) -> None:
+        """A change of an activity's entity: remembers what it said before an outage, and looks again when the outage has lasted too long."""
+        outages = self._activity_outages().get(eid)
+        if outages is None:
+            return
+        self._end_outage(eid)
+        if state is None:
+            self._readings.pop(eid, None)
+            return
+        r = self._readings[eid] = loc.follow_reading(self._readings.get(eid), state.state, state.last_changed.timestamp(), max(outages))
+        if r.lost_at is not None:
+            now = dt_util.utcnow().timestamp()
+            self._outages[eid] = [async_call_later(self.hass, r.lost_at + o - now + 0.01, self._on_check) for o in outages if r.lost_at + o > now]
+
     def _going_on(self, activities: list[dict]) -> tuple[dict, str, float] | None:
         """The activity going on (the one that started last when several are), with its room and start time."""
-        best = None
+        best, now = None, dt_util.utcnow().timestamp()
         for a in activities:
-            s = self.hass.states.get(a["entity_id"]) if a["entity_id"] else None
-            cs = self.hass.states.get(a["confirm_entity"]) if a["confirm_entity"] else None
-            if s is None or not loc.activity_active(a, s.state, cs.state if cs else None):
+            r = self._readings.get(a["entity_id"])
+            confirm = loc.reading_at(self._readings.get(a["confirm_entity"]), now, a["outage_seconds"])
+            if r is None or not loc.activity_active(a, loc.reading_at(r, now, a["outage_seconds"]), confirm):
                 continue
             area = a["area_id"] or self.entity_area(a["entity_id"])
             if area is None or area not in {x["id"] for x in self.areas}:
                 continue                                  # an activity with no room cannot place anyone
-            if best is None or s.last_changed.timestamp() > best[2]:
-                best = (a, area, s.last_changed.timestamp())
+            if best is None or r.since > best[2]:
+                best = (a, area, r.since)
         return best
 
     def private_rooms(self, uid: str) -> list[str]:
@@ -333,7 +374,7 @@ class LocationManager:
             self._check_unsub = async_track_state_change_event(self.hass, ids, self._on_check)
 
     @callback
-    def _on_check(self, _event: Event | None = None) -> None:
+    def _on_check(self, _event: Any = None) -> None:
         for uid in self.all_users():
             self._publish(uid)
 
@@ -356,8 +397,15 @@ class LocationManager:
         """The shared activity that can only be this user's, with its room and start time."""
         mine = [a for a in self.shared if uid in a["user_ids"]
                 and loc.only_candidate(a["user_ids"], {u: self._own(u)[0].state for u in a["user_ids"]}) == uid]
-        going = self._going_on(mine)
+        going = self._going_on([a for a in mine if not self._owner_there(a, uid)])
         return None if going is None or self._long_empty(going[1], now) else going
+
+    def _owner_there(self, a: dict, uid: str) -> bool:
+        """Whether the owner of a shared account is in the room of the activity, and so may be the one who plays."""
+        if a["owner_id"] is None or a["owner_id"] == uid:
+            return False
+        v = self._own(a["owner_id"])[0]
+        return v.state == loc.HOME and v.area_id is not None and v.area_id == (a["area_id"] or self.entity_area(a["entity_id"]))
 
     def _watch_hints(self) -> None:
         if self._hint_unsub is not None:
@@ -375,7 +423,7 @@ class LocationManager:
 
     @callback
     def _on_tick(self, _now: Any) -> None:
-        if self.check["enabled"]:                 # a room may have been empty long enough
+        if self.check["enabled"] or any(c["stale_hours"] for c in self.settings.values()):   # a room empty, or a device still, for long enough
             self._on_check()
         for uid, c in self.settings.items():
             if c["hints"]["enabled"]:
@@ -410,6 +458,7 @@ class LocationManager:
             value, did, ts = self._trackers[uid].result()
             source = next((d["name"] or d["id"] for d in c["devices"] if d["id"] == did), None)
             since = ts or None
+            value = loc.without_stale_room(value, since, dt_util.utcnow().timestamp(), c["stale_hours"])
         elif mode == loc.MODE_ENTITY and c["entity_id"] and (s := self.hass.states.get(c["entity_id"])):
             value, since = loc.entity_value(s.state, dict(s.attributes), self.areas), s.last_changed.timestamp()
         else:
@@ -456,8 +505,8 @@ class LocationManager:
     # ----- events -----
     def _publish(self, uid: str, force: bool = False) -> None:
         self._publish_one(uid, force)
-        for other in {u for a in self.shared if uid in a["user_ids"] for u in a["user_ids"]} - {uid}:
-            self._publish_one(other)            # someone coming or leaving decides who a shared activity can be
+        for other in {u for a in self.shared if uid in (*a["user_ids"], a["owner_id"]) for u in a["user_ids"]} - {uid}:
+            self._publish_one(other)            # someone coming, leaving, or the owner moving decides who a shared activity can be
 
     def _publish_one(self, uid: str, force: bool = False) -> None:
         new = self._compute(uid)
@@ -470,6 +519,7 @@ class LocationManager:
     def _on_state(self, event: Event) -> None:
         eid = event.data["entity_id"]
         now = dt_util.utcnow().timestamp()
+        self._follow_activity(eid, event.data.get("new_state"))
         for uid, c in self.settings.items():
             if eid not in loc.watched_entities(c):
                 continue
@@ -506,6 +556,10 @@ class LocationManager:
             self._publish(uid)
 
         self._timers[uid] = async_call_later(self.hass, max(0.0, delay), fire)
+
+    async def _on_started(self, _event: Event) -> None:
+        self._started_unsub = None                 # a listener that has fired is already gone
+        await self._async_read_structure(0)
 
     async def _on_structure(self, _event: Event | None = None) -> None:
         await self._async_read_structure(0)

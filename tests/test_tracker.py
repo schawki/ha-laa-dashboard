@@ -570,3 +570,79 @@ async def test_new_options_saved_and_off_by_default(hass, hass_ws_client, house,
     assert r["result"]["shared_activities"][0]["user_ids"] == [hass_admin_user.id] and r["result"]["presence_check"]["hold_seconds"] == 60
     r = await call(c, type="laa_dashboard/save_config", profiles=[])                                    # an older panel does not erase them
     assert r["result"]["presence_check"]["enabled"] and len(r["result"]["shared_activities"]) == 1
+
+
+async def test_owner_of_a_shared_account(hass, house, hass_admin_user):
+    kid = await _other(hass, "Kid", "home")
+    hass.states.async_set("sensor.psn", "A game")
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {**CALC, "stable_seconds": 0}}, "shared_activities": [
+        {"id": "s", "entity_id": "sensor.psn", "op": "is_not", "area_id": house["kitchen"], "user_ids": [kid.id], "owner_id": hass_admin_user.id}]})
+    assert (await _location(hass, kid))["probable"]                                                      # the owner is in the office
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": house["kitchen"]})
+    await hass.async_block_till_done()
+    assert not (await _location(hass, kid))["probable"]                                                  # the owner may be the one who plays
+    hass.states.async_set("sensor.watch_area", "Office", {"area_id": house["office"]})
+    await hass.async_block_till_done()
+    assert (await _location(hass, kid))["probable"]
+
+
+async def test_activity_survives_a_short_outage(hass, house, hass_admin_user, freezer):
+    hass.states.async_set("sensor.psn", "A game")
+    act = {"id": "a", "entity_id": "sensor.psn", "op": "is_not", "area_id": house["kitchen"]}
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {**CALC, "activities": [act]}}})
+    start = (await _location(hass, hass_admin_user))["since"]
+
+    async def wait(seconds):
+        freezer.tick(seconds)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        return await _location(hass, hass_admin_user)
+
+    await wait(600)
+    for _ in range(2):                                                                                   # back in time, twice
+        hass.states.async_set("sensor.psn", "unavailable")
+        await hass.async_block_till_done()
+        assert (await wait(32))["area_id"] == house["kitchen"]
+        hass.states.async_set("sensor.psn", "A game")
+        await hass.async_block_till_done()
+        me = await wait(300)
+        assert me["area_id"] == house["kitchen"] and me["since"] == start
+    hass.states.async_set("sensor.psn", "unavailable")
+    await hass.async_block_till_done()
+    assert (await wait(119))["activity"] is True
+    assert (await wait(2))["area_id"] == house["office"]                                                 # too long: over, without any event
+    hass.states.async_set("sensor.psn", "A game")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.psn", "unknown")                                                       # a real end counts at once
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]
+
+
+async def test_still_devices_no_longer_give_the_room(hass, house, hass_admin_user, freezer):
+    await setup_entry(hass, {"locations": {hass_admin_user.id: {**CALC, "stale_hours": 12}}})
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["office"]
+    freezer.tick(12 * 3600 + 60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    me = await _location(hass, hass_admin_user)
+    assert me["state"] == "home" and me["area_id"] is None
+    hass.states.async_set("sensor.watch_area", "Kitchen", {"area_id": house["kitchen"]})                  # it moves: trusted again
+    await hass.async_block_till_done()
+    freezer.tick(6)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert (await _location(hass, hass_admin_user))["area_id"] == house["kitchen"]
+
+
+async def test_reload_after_start_up_logs_no_error(hass, house, hass_admin_user, caplog):
+    """Set up while Home Assistant starts, then saved again once it has started: the start-up listener has fired and is already gone."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+    hass.set_state(CoreState.starting)
+    entry = await setup_entry(hass)
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(entry, options={"whole_house": True})
+    await hass.async_block_till_done()
+    assert "Unable to remove unknown job listener" not in caplog.text

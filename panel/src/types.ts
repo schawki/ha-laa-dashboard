@@ -24,14 +24,14 @@ export interface View {
 export interface Device { id: string; name: string; room_entity: string | null; trackers: string[]; charging_entity: string | null }
 export interface Activity {
   id: string; name: string; entity_id: string | null; op: "is" | "is_not"; values: string[]; area_id: string | null;
-  confirm_entity: string | null; confirm_values: string[]; priority?: "always" | "until_move";
+  confirm_entity: string | null; confirm_values: string[]; priority?: "always" | "until_move"; outage_seconds?: number;
 }
-export interface SharedActivity extends Activity { user_ids: string[] }
+export interface SharedActivity extends Activity { user_ids: string[]; owner_id?: string | null }
 export interface PresenceCheck {
   enabled: boolean; source: "manual" | "home_structure"; hold_seconds: number; empty_minutes: number; entities: { entity_id: string; area_id: string | null }[];
 }
 export interface LocationSettings {
-  mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; ignore_charging: boolean; use_usual_rooms: boolean;
+  mode: "none" | "calculated" | "entity"; entity_id: string | null; devices: Device[]; stable_seconds: number; stale_hours?: number; ignore_charging: boolean; use_usual_rooms: boolean;
   activities: Activity[];
   hints: { enabled: boolean; source: "home_structure" | "manual"; minutes: number; entities: { entity_id: string; area_id: string | null }[] };
 }

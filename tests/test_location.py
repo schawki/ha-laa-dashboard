@@ -232,3 +232,23 @@ def test_a_move_to_an_empty_room_waits():
     assert loc.hold_until(office, H(loc.AWAY), 1000, 500, 1010, 120) is None                           # leaving never waits
     assert loc.hold_until(H(loc.AWAY), bed, 1000, 500, 1010, 120) is None                              # nor coming home
     assert loc.hold_until(None, bed, 1000, 500, 1010, 120) is None and loc.hold_until(office, bed, 1000, 500, 1010, 0) is None
+
+
+def test_a_device_left_somewhere_loses_its_room():
+    office, h = H(loc.HOME, area_id="office"), 3600
+    assert loc.without_stale_room(office, 0, 13 * h, 12) == H(loc.HOME)
+    assert loc.without_stale_room(office, 0, 11 * h, 12) == office and loc.without_stale_room(office, 0, 99 * h, 0) == office   # 0: off
+    assert loc.without_stale_room(H(loc.AWAY, zone="Gym"), 0, 99 * h, 12) == H(loc.AWAY, zone="Gym")                         # away stays away
+    assert loc.without_stale_room(office, None, 99 * h, 12) == office
+    assert loc.normalize_location({})["stale_hours"] == 0 and loc.normalize_location({"stale_hours": 999})["stale_hours"] == 168
+
+
+def test_short_outage_of_an_activity():
+    r = loc.follow_reading(None, "A game", 100, 120)
+    r = loc.follow_reading(r, "unavailable", 200, 120)
+    assert loc.reading_at(r, 230, 120) == "A game" and loc.reading_at(r, 320, 120) == "unavailable" and loc.reading_at(r, 200, 0) == "unavailable"
+    assert loc.follow_reading(r, "A game", 232, 120) == loc.ActivityReading("A game", 100)               # as if it had never left
+    assert loc.follow_reading(r, "A game", 400, 120).since == 400                                       # too long: a new start
+    assert loc.follow_reading(r, "unknown", 232, 120) == loc.ActivityReading("unknown", 232)             # it ended meanwhile
+    assert loc.reading_at(loc.follow_reading(None, "unavailable", 5, 120), 6, 120) == "unavailable"      # nothing known before
+    assert loc.normalize_activity({"id": "a"})["outage_seconds"] == 120 and loc.normalize_activity({"id": "a", "outage_seconds": 0})["outage_seconds"] == 0

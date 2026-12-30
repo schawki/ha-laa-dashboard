@@ -17,16 +17,19 @@ Rules for one device:
 A move to another room is accepted only once the new room has held for `stable_seconds` (rooms flicker at boundaries). Leaving or coming home is
 accepted at once (trackers are already slow). Losing the room while still at home is not a move: the last room is kept.
 A device on charge can be ignored (option): a phone left charging is not where its owner is.
+A device that has not moved for `stale_hours` (option, off by default) still says that its owner is at home, no longer in which room.
 
 Room hints come last and only as a hint: a presence sensor or a media player of a room only one person usually uses (their own bedroom)
 says someone may be there, not who. It is used only when the room is unknown or the devices have not moved for a while, and is shown as such.
 
 Activities come before all of that: an activity is an entity whose state says the person is busy somewhere precise (playing on the console of
 the living room, for example). While one is going on, the person is in its room; when it ends, the rules above apply again.
+An entity that becomes unavailable says nothing: the activity goes on for `outage_seconds` at most, and keeps its start time if it comes back.
 
 Two options for the whole home (both off until set up):
   * *Shared activities*: an activity on an account several people use. It places someone only when exactly one of the people it may be is at home
-    (the others being known to be away), and the result is marked as probable. Someone's own activity wins over it.
+    (the others being known to be away), and the result is marked as probable. Someone's own activity wins over it. When the owner of the
+    account is named, nobody is placed while the owner is in the room: the owner may be the one who plays.
   * *Presence check*: rooms with a presence sensor one trusts. A move to such a room while its sensors see nobody waits a little (`hold_seconds`),
     a shared activity in a room empty for `empty_minutes` is ignored, and a person placed in a room empty for that long is marked "to check"."""
 from __future__ import annotations
@@ -36,6 +39,8 @@ from dataclasses import dataclass, field
 HOME, AWAY, UNKNOWN = "home", "away", "unknown"
 MODE_CALCULATED, MODE_ENTITY, MODE_NONE = "calculated", "entity", "none"
 DEFAULT_STABLE_SECONDS = 10
+DEFAULT_OUTAGE_SECONDS = 120
+UNAVAILABLE = "unavailable"
 UNUSABLE = {"unknown", "unavailable", "", "none"}
 CHARGING_STATES = {"charging", "full", "on"}
 
@@ -217,6 +222,45 @@ def normalize_device(d: dict) -> dict:
             "trackers": sorted({t.strip() for t in d.get("trackers") or [] if isinstance(t, str) and "." in t}), "charging_entity": ent("charging_entity")}
 
 
+def _bounded(v, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def without_stale_room(value: Value, since: float | None, now: float, stale_hours: float) -> Value:
+    """The room of a device that has not moved for `stale_hours` is no longer trusted: it was probably left there. 0: always trusted."""
+    if stale_hours <= 0 or since is None or value.state != HOME or value.area_id is None or now - since < stale_hours * 3600:
+        return value
+    return Value(HOME)
+
+
+@dataclass
+class ActivityReading:
+    """The state of an activity's entity, seen through short outages (see `follow_reading`)."""
+    state: str | None = None
+    since: float = 0.0
+    lost_at: float | None = None          # unavailable since then; `state` and `since` are what it said before
+
+
+def follow_reading(r: ActivityReading | None, state: str | None, changed: float, longest_outage: float) -> ActivityReading:
+    """The next reading of an entity. Unavailable: what it said before is kept, with the time of the loss. Back with the same state before
+    `longest_outage`: as if it had never left."""
+    if state == UNAVAILABLE and r is not None:
+        return r if r.lost_at is not None else ActivityReading(r.state, r.since, changed)
+    if r is not None and r.state == state and (r.lost_at is None or changed - r.lost_at < longest_outage):
+        return ActivityReading(state, r.since)
+    return ActivityReading(state, changed)
+
+
+def reading_at(r: ActivityReading | None, now: float, outage_seconds: float) -> str | None:
+    """What an entity says now: during an outage, what it said before, for `outage_seconds` at most."""
+    if r is None:
+        return None
+    return r.state if r.lost_at is None or now - r.lost_at < outage_seconds else UNAVAILABLE
+
+
 def _values(v) -> list[str]:
     items = v.split(",") if isinstance(v, str) else (v or [])
     return [x.strip() for x in items if isinstance(x, str) and x.strip()]
@@ -234,17 +278,20 @@ def normalize_activity(a: dict) -> dict:
             "op": "is_not" if a.get("op") == "is_not" else "is", "values": _values(a.get("values")),
             "area_id": area.strip() if isinstance(area, str) and area.strip() else None,
             "confirm_entity": ent("confirm_entity"), "confirm_values": _values(a.get("confirm_values")),
-            "priority": "until_move" if a.get("priority") == "until_move" else "always"}
+            "priority": "until_move" if a.get("priority") == "until_move" else "always",
+            "outage_seconds": _bounded(a.get("outage_seconds"), DEFAULT_OUTAGE_SECONDS, 0, 3600)}
 
 
 def normalize_shared(items: list | None) -> list[dict]:
-    """Activities on an account several people use: a normal activity plus `user_ids`, the people it may be."""
+    """Activities on an account several people use: a normal activity plus `user_ids`, the people it may be, and `owner_id`, the owner of the
+    account (optional): while the owner is in the room, nobody else is placed there."""
     out, seen = [], set()
     for a in items or []:
         if not isinstance(a, dict) or not a.get("id") or str(a["id"]) in seen:
             continue
         seen.add(str(a["id"]))
-        out.append({**normalize_activity(a), "user_ids": sorted({u for u in a.get("user_ids") or [] if isinstance(u, str) and u})})
+        owner = a.get("owner_id")
+        out.append({**normalize_activity(a), "owner_id": owner if isinstance(owner, str) and owner else None, "user_ids": sorted({u for u in a.get("user_ids") or [] if isinstance(u, str) and u})})
     return out
 
 
@@ -259,13 +306,6 @@ def only_candidate(user_ids: list[str], states: dict[str, str]) -> str | None:
 CHECK_HOME_STRUCTURE, CHECK_MANUAL = "home_structure", "manual"
 DEFAULT_HOLD_SECONDS, DEFAULT_EMPTY_MINUTES = 120, 5
 JUST_SEEN_SECONDS = 30      # a room whose sensor stopped seeing someone this shortly before a move does not contradict it
-
-
-def _bounded(v, default: int, low: int, high: int) -> int:
-    try:
-        return max(low, min(high, int(v)))
-    except (TypeError, ValueError):
-        return default
 
 
 def _sensor_list(items) -> list[dict]:
@@ -380,7 +420,7 @@ def normalize_location(c: dict | None) -> dict:
             activities.append(normalize_activity(a))
     entity = c.get("entity_id")
     return {"mode": mode, "entity_id": entity.strip() if isinstance(entity, str) and "." in entity else None,
-            "devices": devices, "stable_seconds": stable, "ignore_charging": bool(c.get("ignore_charging", False)),
+            "devices": devices, "stable_seconds": stable, "stale_hours": _bounded(c.get("stale_hours"), 0, 0, 168), "ignore_charging": bool(c.get("ignore_charging", False)),
             "use_usual_rooms": bool(c.get("use_usual_rooms", True)),
             "activities": activities, "hints": normalize_hints(c.get("hints"))}
 

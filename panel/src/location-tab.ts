@@ -64,10 +64,14 @@ export class LaaLocationTab extends LitElement {
   private sharedBlock() {
     const T = this.tr, list = this.shared;
     const people = this.cat!.users.filter((u) => u.person || list.some((a) => a.user_ids.includes(u.id)));
+    const owners = this.cat!.users.filter((u) => u.person || list.some((a) => a.owner_id === u.id));
     const patch = (id: string, p: Partial<SharedActivity>) => this.setShared(list.map((a) => (a.id === id ? { ...a, ...p } : a)));
     return html`<h2>${T("shared")}</h2><p class="hint">${T("sharedHint")}</p>
       ${list.map((a) => html`<div class="card shared">${this.activityForm(a, (p) => patch(a.id, p), () => this.setShared(list.filter((x) => x.id !== a.id)),
-        html`<div class="row"><span>${T("sharedPeople")}</span>${people.map((u) => html`<label><input type="checkbox" value=${u.id} .checked=${a.user_ids.includes(u.id)}
+        html`<div class="row"><label>${T("sharedOwner")} <select class="owner" @change=${(e: Event) => patch(a.id, { owner_id: (e.target as HTMLSelectElement).value || null })}>
+            <option value="" ?selected=${!a.owner_id}>${T("sharedNoOwner")}</option>
+            ${owners.map((u) => html`<option value=${u.id} ?selected=${u.id === a.owner_id}>${u.name}</option>`)}</select></label>
+          <span class="hint">${T("sharedOwnerHint")}</span></div><div class="row"><span>${T("sharedPeople")}</span>${people.map((u) => html`<label><input type="checkbox" value=${u.id} .checked=${a.user_ids.includes(u.id)}
           @change=${(e: Event) => patch(a.id, { user_ids: (e.target as HTMLInputElement).checked ? [...a.user_ids, u.id] : a.user_ids.filter((x) => x !== u.id) })} /> ${u.name}</label>`)}</div>`)}</div>`)}
       <button class="plain" @click=${() => this.setShared([...list, { id: uid(), name: "", entity_id: null, op: "is_not", values: [], area_id: null, confirm_entity: null,
         confirm_values: [], priority: "always", user_ids: [] }])}>+ ${T("addShared")}</button>`;
@@ -136,6 +140,8 @@ export class LaaLocationTab extends LitElement {
           @change=${(e: Event) => change({ confirm_entity: input(e).trim() || null })} /></label>
         ${a.confirm_entity ? html`<input type="text" placeholder=${T("confirmValues")} .value=${a.confirm_values.join(", ")}
           @change=${(e: Event) => change({ confirm_values: this.csv(input(e)) })} />` : nothing}</div>
+      <div class="row"><label>${T("outage")} <input type="number" class="outage" min="0" max="3600" .value=${String(a.outage_seconds ?? 120)}
+        @change=${(e: Event) => { const v = parseInt(input(e), 10); change({ outage_seconds: Number.isNaN(v) ? 120 : v }); }} /></label></div>
     </div>`;
   }
   private set(user: string, patch: Partial<LocationSettings>) {
@@ -206,6 +212,9 @@ export class LaaLocationTab extends LitElement {
         <button class="plain" @click=${() => this.set(u.id, { devices: [...s.devices, { id: uid(), name: "", room_entity: null, trackers: [], charging_entity: null }] })}>+ ${T("addDevice")}</button>
         <div class="row"><label>${T("stable")} <input type="number" min="0" max="600" .value=${String(s.stable_seconds)}
           @change=${(e: Event) => this.set(u.id, { stable_seconds: Number((e.target as HTMLInputElement).value) || 0 })} /></label></div>
+        <div class="row"><label>${T("stale")} <input type="number" class="stale" min="0" max="168" .value=${String(s.stale_hours ?? 0)}
+          @change=${(e: Event) => this.set(u.id, { stale_hours: Number((e.target as HTMLInputElement).value) || 0 })} /></label>
+          <span class="hint">${T("staleHint")}</span></div>
         <div class="row"><label><input type="checkbox" .checked=${s.ignore_charging} @change=${(e: Event) => this.set(u.id, { ignore_charging: (e.target as HTMLInputElement).checked })} /> ${T("ignoreCharging")}</label></div>` : nothing}
       ${s.mode === "entity" ? html`<div class="row"><label>${this.select(c.entity_sources, s.entity_id, (v) => this.set(u.id, { entity_id: v }), T("entityNone"))}</label>
         <span class="hint">${T("entityHint")}</span></div>` : nothing}
